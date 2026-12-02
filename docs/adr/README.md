@@ -32,3 +32,4 @@ Work that is planned but not yet decided or built belongs in [../plans/](../plan
 | [0012](0012-powershell-utf8-bom.md) | PowerShell scripts are UTF-8 with a BOM; the bootstrap is pure ASCII | Accepted | 2026-09-26 |
 | [0013](0013-rancher-desktop-container-engine.md) | Rancher Desktop (moby) is the container engine | Accepted (rationale reconstructed) | 2026-02-28 |
 | [0014](0014-per-folder-env-with-mise.md) | Per-folder environment with mise on both platforms; direnv kept for repos' own .envrc | Accepted | 2026-11-11 |
+| [0015](0015-cleanup-scripts-ask-per-item.md) | Cleanup scripts clear only what tools rebuild, and ask before each item | Accepted | 2026-12-02 |

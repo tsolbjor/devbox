@@ -60,6 +60,10 @@ bash update-ubuntu.sh
 bash audit-ubuntu.sh
 ```
 
+Short on disk? `bash cleanup-ubuntu.sh --docker`, then `.\cleanup-windows.ps1 -Compact`
+as Administrator: they clear caches that rebuild themselves, asking before each one, and
+shrink the WSL disk images ([details](docs/maintenance.md#freeing-disk-space)).
+
 Every script is safe to rerun. Updates, drift reports, version pins and ignore
 lists: [docs/maintenance.md](docs/maintenance.md).
 
@@ -69,7 +73,7 @@ lists: [docs/maintenance.md](docs/maintenance.md).
 |---|---|
 | [docs/windows.md](docs/windows.md) | Windows bootstrap and setup: what gets installed, customisation, requirements |
 | [docs/ubuntu.md](docs/ubuntu.md) | Ubuntu / WSL setup, WSL vs native, a kubeconfig per folder |
-| [docs/maintenance.md](docs/maintenance.md) | Update scripts, drift audits, version pins |
+| [docs/maintenance.md](docs/maintenance.md) | Update scripts, drift audits, version pins, freeing disk space |
 | [docs/cheatsheet.md](docs/cheatsheet.md) | Terminal keyboard shortcuts and how-tos |
 | [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md) | Working on the scripts: conventions, testing |
 | [docs/adr/](docs/adr/) | Architecture decision records — why things are the way they are |

@@ -77,6 +77,40 @@ setup, install/uninstall) and, for unexpected apps, how to **adopt** it into
 setup (add to a `$Config` array / `APT_PACKAGES` / an `ensure_*` step) — so the
 report doubles as a worklist for updating the setup scripts.
 
+## Freeing disk space
+
+The `cleanup-*` scripts clear what tools fill again on their own, and nothing
+else. They list each item with its size, say what deleting it costs, and ask
+`[y/N]` first. `--yes` / `-Yes` answers yes to every prompt. `--dry-run` /
+`-DryRun` only lists. Without a terminal, nothing is deleted.
+
+```bash
+# Ubuntu (WSL or native): npm/npx and NuGet caches, ~/.cache/{JetBrains,puppeteer,
+# ms-playwright,pip,go-build,yarn}, uv, apt's .deb archive
+bash cleanup-ubuntu.sh
+bash cleanup-ubuntu.sh --docker   # also stopped containers, unused images, build cache (never volumes)
+```
+
+```powershell
+# Windows, as Administrator: npm/NuGet caches on C: that the Dev Drive relocation
+# replaced, old temp files, the Recycle Bin, superseded Windows components
+.\cleanup-windows.ps1
+.\cleanup-windows.ps1 -Compact          # shut WSL down, shrink every WSL disk image
+.\cleanup-windows.ps1 -CompactDevDrive  # detach D:, shrink the Dev Drive's VHDX
+```
+
+**Space freed inside WSL does not reach C: by itself.** Ubuntu and Rancher
+Desktop (and Docker's images with it) each keep their files in an `ext4.vhdx`
+that grows and never shrinks. Clean inside first, then compact from Windows:
+`cleanup-ubuntu.sh --docker`, then `cleanup-windows.ps1 -Compact`. Compacting
+shuts down every distro and Rancher Desktop, so save your work in them first.
+The Dev Drive's VHDX works the same way. `-CompactDevDrive` detaches D: for the
+few minutes compacting takes, so close what uses it.
+
+`hiberfil.sys` is reported, never changed. `powercfg /h /type reduced` shrinks
+it and keeps Fast Startup, while `powercfg /h off` removes it along with
+hibernation. Why the scripts are built this way: [ADR 0015](adr/0015-cleanup-scripts-ask-per-item.md).
+
 ## Version pins
 
 `setup-ubuntu.sh` pins the .NET SDK, kubectl and Node major versions. A rerun
