@@ -26,9 +26,12 @@ image can only be compacted when nothing has it attached.
 
 Two scripts, `cleanup-ubuntu.sh` and `cleanup-windows.ps1`, with these rules:
 
-- **Only what rebuilds itself.** Package caches, IDE indexes, downloaded browsers,
-  apt archives, temp files and superseded Windows components. Each item states what
-  it costs to delete it. Nothing that is a project file, an app's settings or
+- **By default, only what rebuilds itself.** Package caches, IDE caches and
+  indexes, downloaded browsers, apt archives and superseded Windows components.
+  Each item states what it costs to delete it, and says so when the item does not
+  come back by itself (Playwright browsers). For JetBrains this means only
+  `caches/` and `index/`: on Linux `~/.cache/JetBrains` is each IDE's system
+  directory, which also holds Local History and per-project workspace state. Nothing that is a project file, an app's settings or
   something installed is touched. The C: npm/NuGet caches count as stale only while
   their environment variable points elsewhere (`Test-Relocated`). Only
   `.nuget\packages` is deleted, never `.nuget` as a whole, because its `plugins\`
@@ -38,7 +41,8 @@ Two scripts, `cleanup-ubuntu.sh` and `cleanup-windows.ps1`, with these rules:
   flag, the scripts list and skip, the same as `confirm_pin` in `update-ubuntu.sh`.
   `--dry-run` / `-DryRun` only lists.
 - **Opt in to what loses state.** Docker pruning (`--docker`) removes stopped
-  containers. Compacting (`-Compact`) shuts WSL and Rancher Desktop down. Compacting
+  containers. Old temp files (`-TempFiles`) and the Recycle Bin (`-RecycleBin`)
+  cannot be recovered. Compacting (`-Compact`) shuts WSL and Rancher Desktop down. Compacting
   the Dev Drive (`-CompactDevDrive`) detaches D:. Volumes are never pruned.
   `hiberfil.sys` is reported but never changed, because removing it also turns off
   Fast Startup and hibernation.
@@ -57,9 +61,11 @@ should never delete anything, and an audit is read-only.
   a known corruption risk, so it is not a default.
 - **A cleanup step in `update-*`**: an update that deletes caches surprises the
   user, and compaction needs WSL shut down, which an update run from WSL cannot do.
-- **Delete without asking**: fine for caches, but the same run also offers the
+- **Delete without asking**: fine for caches, but the same run can also offer the
   Recycle Bin and Docker. One consistent rule of "ask unless `--yes`" is easier to
   trust.
+- **All of `~/.cache/JetBrains`**: the first version did this, and lost the IDEs'
+  Local History, which is not a cache.
 
 ## Consequences
 

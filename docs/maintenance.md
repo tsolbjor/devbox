@@ -79,22 +79,25 @@ report doubles as a worklist for updating the setup scripts.
 
 ## Freeing disk space
 
-The `cleanup-*` scripts clear what tools fill again on their own, and nothing
-else. They list each item with its size, say what deleting it costs, and ask
-`[y/N]` first. `--yes` / `-Yes` answers yes to every prompt. `--dry-run` /
-`-DryRun` only lists. Without a terminal, nothing is deleted.
+The `cleanup-*` scripts by default clear only what tools fill again on their
+own. Anything that cannot come back needs its own flag. They list each item with
+its size, say what deleting it costs, and ask `[y/N]` first. `--yes` / `-Yes`
+answers yes to every prompt. `--dry-run` / `-DryRun` only lists. Without a
+terminal, nothing is deleted.
 
 ```bash
-# Ubuntu (WSL or native): npm/npx and NuGet caches, ~/.cache/{JetBrains,puppeteer,
-# ms-playwright,pip,go-build,yarn}, uv, apt's .deb archive
+# Ubuntu (WSL or native): npm/npx and NuGet caches, JetBrains caches/ and index/
+# (never Local History), ~/.cache/{puppeteer,ms-playwright,pip,go-build,yarn}, uv,
+# apt's .deb archive
 bash cleanup-ubuntu.sh
 bash cleanup-ubuntu.sh --docker   # also stopped containers, unused images, build cache (never volumes)
 ```
 
 ```powershell
 # Windows, as Administrator: npm/NuGet caches on C: that the Dev Drive relocation
-# replaced, old temp files, the Recycle Bin, superseded Windows components
+# replaced, superseded Windows components
 .\cleanup-windows.ps1
+.\cleanup-windows.ps1 -TempFiles -RecycleBin   # also these; neither can be undone
 .\cleanup-windows.ps1 -Compact          # shut WSL down, shrink every WSL disk image
 .\cleanup-windows.ps1 -CompactDevDrive  # detach D:, shrink the Dev Drive's VHDX
 ```
@@ -104,8 +107,20 @@ Desktop (and Docker's images with it) each keep their files in an `ext4.vhdx`
 that grows and never shrinks. Clean inside first, then compact from Windows:
 `cleanup-ubuntu.sh --docker`, then `cleanup-windows.ps1 -Compact`. Compacting
 shuts down every distro and Rancher Desktop, so save your work in them first.
+Compacting loses no data; it only shrinks the image file.
 The Dev Drive's VHDX works the same way. `-CompactDevDrive` detaches D: for the
 few minutes compacting takes, so close what uses it.
+
+What does not come back by itself, even from the default run:
+
+| Item | What you lose |
+|---|---|
+| Playwright browsers (`~/.cache/ms-playwright`) | Run `npx playwright install` again in each repo that needs them |
+| Docker images no container uses (`--docker`) | Pull them again; images you built locally need rebuilding |
+| Stopped Docker containers (`--docker`) | Anything written inside the container, not to a volume |
+| Superseded Windows components | You can no longer roll back to them; installed updates stay uninstallable |
+| Old temp files (`-TempFiles`) | Mostly leftovers, but apps keep recovery files there too |
+| Recycle Bin (`-RecycleBin`) | The deleted files, for good |
 
 `hiberfil.sys` is reported, never changed. `powercfg /h /type reduced` shrinks
 it and keeps Fast Startup, while `powercfg /h off` removes it along with

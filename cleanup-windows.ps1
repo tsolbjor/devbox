@@ -1,6 +1,8 @@
 ﻿# Frees space on C: without touching what an app needs to run: caches the Dev
-# Drive relocation left behind, old temp files, the Recycle Bin, superseded
-# Windows components. Each item shows its size and asks first.
+# Drive relocation left behind and superseded Windows components, which come
+# back by themselves or are not needed. Each item shows its size and asks first.
+# What cannot come back is opt-in: -RecycleBin, and -TempFiles (apps keep
+# recovery files in %TEMP% too).
 #
 # -Compact shrinks the disk images WSL and Rancher Desktop keep their files in.
 # An ext4.vhdx grows as the distro writes and never shrinks by itself, so space
@@ -14,7 +16,9 @@ param(
   [switch]$Yes,               # answer yes to every prompt
   [switch]$DryRun,            # list sizes, delete nothing
   [switch]$Compact,           # shut down WSL, compact every WSL distro's disk image
-  [switch]$CompactDevDrive    # detach the Dev Drive, compact its VHDX, attach it again
+  [switch]$CompactDevDrive,   # detach the Dev Drive, compact its VHDX, attach it again
+  [switch]$RecycleBin,        # also empty the Recycle Bin: deleted files are gone for good
+  [switch]$TempFiles          # also delete old files in %TEMP% and C:\Windows\Temp
 )
 
 # =========================
@@ -23,8 +27,10 @@ param(
 
 $Config = @{
   StalePackageCaches = $true   # npm/NuGet caches on C: that DevDrivePackageCaches in setup-windows.ps1 replaced
-  TempOlderThanDays  = 7       # files in %TEMP% and C:\Windows\Temp untouched this long; 0 = skip
-  RecycleBin         = $true   # empty the Recycle Bin (asks; these are files someone deleted)
+  # Not recoverable, so off unless set here or passed as -TempFiles / -RecycleBin.
+  TempFiles          = $false  # files in %TEMP% and C:\Windows\Temp untouched for TempOlderThanDays
+  TempOlderThanDays  = 7
+  RecycleBin         = $false  # empty the Recycle Bin
   ComponentStore     = $true   # DISM /StartComponentCleanup: superseded Windows components
   MinSizeMB          = 100     # skip items smaller than this
   DevDriveLetter     = "D"     # keep in step with bootstrap-windows.ps1
@@ -174,7 +180,7 @@ function Clear-OldTempFiles {
       Where-Object { $_.LastWriteTime -lt $cutoff })
     $bytes = Get-TotalLength $files
     Invoke-CleanupItem -Label "Temp files older than $($Config.TempOlderThanDays) days in $dir" -Bytes $bytes `
-      -Note "Files in use are skipped." `
+      -Note "Not recoverable. Mostly leftovers, but apps keep recovery files here too; files in use are skipped." `
       -Action {
         foreach ($f in $files) { Remove-Item -LiteralPath $f.FullName -Force -ErrorAction SilentlyContinue }
       }.GetNewClosure()
@@ -184,7 +190,7 @@ function Clear-OldTempFiles {
 function Clear-RecycleBinItem {
   $bytes = Get-PathSize "$env:SystemDrive\`$Recycle.Bin"
   Invoke-CleanupItem -Label "Recycle Bin (all users)" -Bytes $bytes `
-    -Note "Files someone deleted; emptying it means they cannot be restored." `
+    -Note "Not recoverable: files someone deleted, gone for good once emptied." `
     -Action { Clear-RecycleBin -DriveLetter $env:SystemDrive.TrimEnd(':') -Force }
 }
 
@@ -333,8 +339,10 @@ if ($DryRun) { Write-Host "Dry run: nothing is deleted." -ForegroundColor White 
 
 Write-Host "`nCaches and temporary files" -ForegroundColor White
 if ($Config.StalePackageCaches)    { Clear-StalePackageCaches }
-if ($Config.TempOlderThanDays -gt 0) { Clear-OldTempFiles }
-if ($Config.RecycleBin)            { Clear-RecycleBinItem }
+if ($TempFiles -or $Config.TempFiles)   { Clear-OldTempFiles }
+else { Write-Host "✓ Temp files: not checked (add -TempFiles; deleting them cannot be undone)" -ForegroundColor Green }
+if ($RecycleBin -or $Config.RecycleBin) { Clear-RecycleBinItem }
+else { Write-Host "✓ Recycle Bin: not checked (add -RecycleBin; emptying it cannot be undone)" -ForegroundColor Green }
 if ($Config.ComponentStore)        { Clear-ComponentStore }
 Show-HibernationFile
 

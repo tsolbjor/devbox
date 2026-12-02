@@ -4,7 +4,7 @@ set -euo pipefail
 # Frees disk space by clearing caches that tools rebuild on their own: package
 # caches, IDE indexes, downloaded test browsers, apt's .deb archive and, with
 # --docker, unused Docker images and build cache. Nothing here is a project
-# file or an app's settings. Each item shows its size and asks first.
+# file, an app's settings or history. Each item shows its size and asks first.
 #
 # On WSL the space is freed inside the distro's ext4.vhdx, which does not shrink
 # by itself: run `cleanup-windows.ps1 -Compact` afterwards to hand it back to C:.
@@ -19,15 +19,17 @@ CLEAN_NUGET="${CLEAN_NUGET:-true}"             # dotnet nuget locals all --clear
 DOTNET_INSTALL_DIR="${DOTNET_INSTALL_DIR:-$HOME/.dotnet}"   # keep in step with setup-ubuntu.sh
 CLEAN_UV="${CLEAN_UV:-true}"                   # uv cache clean
 CLEAN_APT="${CLEAN_APT:-true}"                 # apt-get clean (downloaded .deb files)
+CLEAN_JETBRAINS="${CLEAN_JETBRAINS:-true}"     # caches/ and index/ of each IDE under ~/.cache/JetBrains
 CLEAN_DOCKER="${CLEAN_DOCKER:-false}"          # --docker: stopped containers, unused images, build cache
 
 # Folders under ~/.cache that are safe to delete outright, each with what it
 # costs. Add a name here only when the tool fills it again by itself, or when
-# the note says how to get it back.
+# the note says how to get it back. Not JetBrains: on Linux ~/.cache/JetBrains
+# is each IDE's system directory, which also holds Local History and per-project
+# workspace state. CLEAN_JETBRAINS clears only its caches/ and index/.
 declare -A CACHE_DIRS=(
-  [JetBrains]="IDE indexes and caches; the next IDE start re-indexes"
   [puppeteer]="Chrome builds puppeteer downloaded; the next npm install of puppeteer fetches one again"
-  [ms-playwright]="Playwright browsers; run 'npx playwright install' in a repo that needs them"
+  [ms-playwright]="Playwright browsers. NOT fetched again by itself: run 'npx playwright install' in each repo that needs them"
   [pip]="pip's download cache"
   [go-build]="Go build cache"
   [yarn]="Yarn's package cache"
@@ -153,6 +155,19 @@ clean_uv() { uv cache clean >/dev/null; }
 
 clean_apt() { sudo apt-get clean; }
 
+jetbrains_dirs() {
+  local d
+  for d in "$HOME"/.cache/JetBrains/*/caches "$HOME"/.cache/JetBrains/*/index; do
+    [[ -d "$d" ]] && echo "$d"
+  done
+  return 0
+}
+
+clean_jetbrains() {
+  local d
+  while IFS= read -r d; do rm -rf -- "$d"; done < <(jetbrains_dirs)
+}
+
 CACHE_DIR_TO_CLEAN=""
 clean_cache_dir() { rm -rf -- "${HOME:?}/.cache/$CACHE_DIR_TO_CLEAN"; }
 
@@ -178,6 +193,12 @@ if [[ "$CLEAN_NUGET" == "true" ]]; then
   mapfile -t nuget_paths < <(nuget_dirs)
   offer "NuGet caches" "$(kib_of "${nuget_paths[@]}")" \
     "Restored packages; the next dotnet restore downloads them again." clean_nuget
+fi
+
+if [[ "$CLEAN_JETBRAINS" == "true" ]]; then
+  mapfile -t jetbrains_paths < <(jetbrains_dirs)
+  offer "JetBrains IDE caches and indexes" "$(kib_of "${jetbrains_paths[@]}")" \
+    "Close the IDEs first; the next start re-indexes. Local History and settings are kept." clean_jetbrains
 fi
 
 for name in $(printf '%s\n' "${!CACHE_DIRS[@]}" | sort); do
