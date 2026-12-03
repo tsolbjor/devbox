@@ -322,6 +322,17 @@ $script:WingetOkExitCodes = @(
   -1978335135    # 0x8A150061  package already installed
 )
 $script:FailedInstalls = @()
+
+# Lists the failed winget installs and returns the exit code the run ends with
+# (1 if any failed). Every exit after the app installs goes through this, so
+# no early exit (the WSL reboot pass) can hide a failure.
+function Complete-FailedInstallsReport {
+  if ($script:FailedInstalls.Count -eq 0) { return 0 }
+  Write-Host "`n$($script:FailedInstalls.Count) winget install(s) failed:" -ForegroundColor Yellow
+  $script:FailedInstalls | ForEach-Object { Write-Host "  ⚠ $_" -ForegroundColor Yellow }
+  Write-Host "Rerun setup to retry; 'winget install --id <id> -e' shows the full error." -ForegroundColor Yellow
+  return 1
+}
 # 0x8A15007D: "not permitted from an administrator context on packages installed
 # within the user scope" — seen with AgileBits.1Password.CLI, a portable package
 $script:WingetUserScopeFromAdmin = -1978335107
@@ -596,7 +607,9 @@ function Ensure-WSL {
                    Git name/email auto-detect from the Windows (Entra) user. To override:
                      export GIT_NAME="Your Name"; export GIT_EMAIL="your@email.com"
 "@ -ForegroundColor Yellow
-    exit 0
+    # The app installs ran before this pass ends, so their failures must not be
+    # reported as a successful first pass.
+    exit (Complete-FailedInstallsReport)
   }
 
   Write-Host "✓ WSL looks ready." -ForegroundColor Green
@@ -1823,11 +1836,7 @@ if ($Config.ExcludeWslFromDefender) { Add-WslDefenderExclusion }
 if ($Config.SudoMode)               { Ensure-Sudo -Mode $Config.SudoMode }
 if ($Config.DevDrivePackageCaches.Configure) { Ensure-DevDrivePackageCaches -Spec $Config.DevDrivePackageCaches }
 
-if ($script:FailedInstalls.Count -gt 0) {
-  Write-Host "`nDone, but $($script:FailedInstalls.Count) winget install(s) failed:" -ForegroundColor Yellow
-  $script:FailedInstalls | ForEach-Object { Write-Host "  ⚠ $_" -ForegroundColor Yellow }
-  Write-Host "Rerun setup to retry; 'winget install --id <id> -e' shows the full error." -ForegroundColor Yellow
-  exit 1
-}
+$exitCode = Complete-FailedInstallsReport
+if ($exitCode -ne 0) { exit $exitCode }
 Write-Host "`nDone." -ForegroundColor Green
 Write-Host "Tip: Apply WSL resource changes (Rancher Desktop's too) with: wsl --shutdown" -ForegroundColor Cyan

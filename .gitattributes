@@ -1,0 +1,5 @@
+# LF everywhere, whatever core.autocrlf says. bootstrap-windows.ps1 clones this
+# repo on Windows, where Git defaults to autocrlf=true; a CRLF checkout of a .sh
+# file then fails under bash with "$'\r': command not found" when run from
+# /mnt/d. PowerShell (5.1 and 7) reads LF scripts fine.
+* text=auto eol=lf

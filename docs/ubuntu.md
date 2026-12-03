@@ -10,11 +10,19 @@ Ubuntu machine. For the short version, see the [Quick Start](../README.md#quick-
 
 ## Running it
 
-Inside your Ubuntu terminal:
+Inside your Ubuntu terminal, from a checkout of this repo:
 
 ```bash
 bash setup-ubuntu.sh
 ```
+
+On WSL, the copy `bootstrap-windows.ps1` cloned to `D:\code\devbox` works directly:
+`bash /mnt/d/code/devbox/setup-ubuntu.sh`. The repo's `.gitattributes` checks every
+file out with LF endings whatever `core.autocrlf` says, so Windows Git does not break
+the scripts for bash. A clone made before `.gitattributes` existed may still hold CRLF
+files (`$'\r': command not found`); rewrite them once from PowerShell with
+`git -C D:\code\devbox rm -r --cached -q . ; git -C D:\code\devbox reset --hard`.
+On native Ubuntu, clone the repo anywhere and run it from there.
 
 The script detects where it runs (`DEVBOX_ENV=auto`) and prints it first:
 

@@ -68,11 +68,11 @@ Those two choices cause most of the findings below.
 
 ### High
 
-- [ ] **B1. No `.gitattributes`.** `bootstrap-windows.ps1:202` clones to
+- [x] **B1. No `.gitattributes`.** `bootstrap-windows.ps1:202` clones to
   `D:\code\devbox` with `autocrlf=true`. Running `bash /mnt/d/code/devbox/setup-ubuntu.sh`
   then fails with `$'\r': command not found`. Fix: `* text=auto eol=lf` (optionally
   `*.ps1 eol=crlf`), and say in the docs where to run the Ubuntu script from.
-- [ ] **B2. The reboot pass hides failed installs.** `Ensure-WSL` calls `exit 0`
+- [x] **B2. The reboot pass hides failed installs.** `Ensure-WSL` calls `exit 0`
   (`setup-windows.ps1:556`) after the app installs but before the failed-installs
   summary at `:1646`. The run reports success. Fix: print the failures and exit
   non-zero before the reboot exit, or run `Ensure-WSL` first.
