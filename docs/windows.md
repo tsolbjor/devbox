@@ -69,7 +69,7 @@ setup then print a ⚠ and carry on.
 |---|---|
 | Apps | WezTerm, PowerShell 7, VS Code, Git, Rancher Desktop, PowerToys, 1Password, 7-Zip, Node.js via fnm (host), Azure Functions Core Tools, Aspire CLI |
 | CLI tools | ripgrep, bat, fd, jq, yq, sops, git-delta, lazygit, glow, yazi, micro, GitHub CLI, 1Password CLI (`op`) — the same basics `setup-ubuntu.sh` installs, so pwsh matches the WSL shell |
-| Agentic CLIs | Claude Code (native install, self-updating), Codex (winget) |
+| Agentic CLIs | Claude Code (native install, self-updating), Codex (winget), T3 Code desktop app (winget) |
 | Fonts | JetBrains Mono Nerd Font (from its release zip; Cascadia Code ships with Windows) |
 | Cloud CLIs | Azure CLI (extensions in one shared `AZURE_EXTENSION_DIR`), Azure Developer CLI (`azd`, signing in through az), kubelogin (Entra auth for AKS), k9s, kubectx, kubens, stern — add AWS CLI / Google Cloud SDK via `CloudCLIs`. kubectl and helm come with Rancher Desktop |
 | Per-folder env | mise, activated in the PS5 and PS7 profiles: a client's `KUBECONFIG` and `AZURE_CONFIG_DIR` per folder (below) |

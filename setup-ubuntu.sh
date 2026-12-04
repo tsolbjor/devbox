@@ -126,8 +126,11 @@ MIGRATE_LEGACY_NODE="${MIGRATE_LEGACY_NODE:-ask}"      # ask | yes | no — move
 # Codex is an npm global installed by ensure_node (so it needs INSTALL_NODE): it
 # lands in NPM_GLOBAL_PREFIX like ncu does, and `update-ubuntu.sh` bumps it with
 # the other globals.
+# T3 Code is a GUI over those agents, from its own installer (ensure_t3_code); it
+# does not update itself, so `update-ubuntu.sh` runs `t3 update`.
 INSTALL_CLAUDE_CODE="${INSTALL_CLAUDE_CODE:-true}"   # `claude` — native install, self-updating
 INSTALL_CODEX="${INSTALL_CODEX:-true}"               # `codex`  — @openai/codex
+INSTALL_T3_CODE="${INSTALL_T3_CODE:-true}"           # `t3`     — T3 Code CLI/server (t3.codes)
 CONFIGURE_WSL_CONF="${CONFIGURE_WSL_CONF:-auto}"   # merge /etc/wsl.conf — auto: on WSL only
 WSL_ENABLE_SYSTEMD="${WSL_ENABLE_SYSTEMD:-true}"   # requires Windows 11 22H2+ / WSL 2.0
 SET_ZSH_DEFAULT="${SET_ZSH_DEFAULT:-true}"
@@ -919,6 +922,27 @@ ensure_claude_code() {
   echo "→ Installing Claude Code (native installer)"
   curl -fsSL https://claude.ai/install.sh | bash
   echo "✓ Claude Code installed — run 'claude' to sign in"
+}
+
+# T3 Code (t3.codes), a browser/desktop GUI that drives Claude Code, Codex and
+# other agent CLIs. From its own installer: a checksummed, self-contained release
+# (no Node) unpacked into ~/.t3/runtime/versions/<version>, plus a small launcher
+# script at ~/.local/bin/t3. It edits no rc file. It does not update itself —
+# update_t3_code in update-ubuntu.sh runs `t3 update`. The stable channel unless
+# T3CODE_CHANNEL says otherwise; the installer reads that from the environment.
+# Checked by path as well as by command: ~/.local/bin may not be on PATH yet in
+# the run that installed it, and a rerun must not install it again.
+ensure_t3_code() {
+  local launcher="$HOME/.local/bin/t3"
+  if ensure_command t3; then
+    echo "✓ T3 Code already installed ($(t3 --version 2>/dev/null | head -1)) — update-ubuntu.sh runs 't3 update'"
+  elif [[ -x "$launcher" ]]; then
+    echo "✓ T3 Code already installed ($("$launcher" --version 2>/dev/null | head -1)), not yet on PATH"
+  else
+    echo "→ Installing T3 Code (t3.codes installer)"
+    curl -fsSL https://t3.codes/install.sh | sh
+    echo "✓ T3 Code installed ($("$launcher" --version 2>/dev/null | head -1)) — run 't3' in a project folder"
+  fi
 }
 
 
@@ -2120,6 +2144,7 @@ TOTAL_STEPS=7  # apt update, base packages, zsh, fd shim, code dir, shell config
 [[ "$INSTALL_ZSH_PLUGINS" == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
 [[ "$INSTALL_NODE"       == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
 [[ "$INSTALL_CLAUDE_CODE" == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
+[[ "$INSTALL_T3_CODE"    == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
 [[ "$INSTALL_DOTNET"     == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
 [[ "$INSTALL_ASPIRE"     == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
 [[ "$INSTALL_AZD"        == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
@@ -2342,6 +2367,11 @@ fi
 if [[ "$INSTALL_CLAUDE_CODE" == "true" ]]; then
   log "Installing Claude Code"
   ensure_claude_code
+fi
+
+if [[ "$INSTALL_T3_CODE" == "true" ]]; then
+  log "Installing T3 Code"
+  ensure_t3_code
 fi
 
 if [[ "$INSTALL_DOTNET" == "true" ]]; then

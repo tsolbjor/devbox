@@ -43,6 +43,9 @@ $Config = @{
   # `winget upgrade --all` in update-windows.ps1 like every other app.
   InstallClaudeCode      = $true   # `claude` — native install, self-updating
   InstallCodex           = $true   # `codex`  — OpenAI.Codex
+  # T3 Code (t3.codes) — a desktop GUI over those agent CLIs. winget's package is
+  # the desktop app, and like Codex it stays current through `winget upgrade --all`.
+  InstallT3Code          = $true   # T3Tools.T3Code
 
   # Starship — cross-shell prompt engine; configures PowerShell profiles for PS5 and PS7
   Starship = @{
@@ -1756,6 +1759,7 @@ if ($Config.InstallAzureFunctionsCoreTools) { Install-WingetPackage -Id "Microso
 if ($Config.InstallAspire)           { Install-WingetPackage -Id "Microsoft.Aspire" }
 if ($Config.InstallClaudeCode)      { Ensure-ClaudeCode }
 if ($Config.InstallCodex)           { Install-WingetPackage -Id "OpenAI.Codex" }
+if ($Config.InstallT3Code)          { Install-WingetPackage -Id "T3Tools.T3Code" }
 
 if ($Config.Fonts.Count -gt 0) {
   Show-Progress "Installing fonts"

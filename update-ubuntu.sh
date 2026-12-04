@@ -17,6 +17,7 @@ UPDATE_SOPS="${UPDATE_SOPS:-true}"
 UPDATE_YAZI="${UPDATE_YAZI:-true}"
 UPDATE_ATUIN="${UPDATE_ATUIN:-true}"
 UPDATE_ASPIRE="${UPDATE_ASPIRE:-true}"               # aspire CLI (re-runs the aspire.dev installer)
+UPDATE_T3_CODE="${UPDATE_T3_CODE:-true}"             # T3 Code (`t3 update`, then prunes the replaced version)
 UPDATE_K9S="${UPDATE_K9S:-true}"
 UPDATE_KUBECTX="${UPDATE_KUBECTX:-true}"
 UPDATE_KUBELOGIN="${UPDATE_KUBELOGIN:-true}"
@@ -60,6 +61,7 @@ Usage: update-ubuntu.sh [options]
   --skip-yazi          Skip yazi update
   --skip-atuin         Skip atuin update
   --skip-aspire        Skip Aspire CLI update
+  --skip-t3-code       Skip T3 Code update
   --skip-k9s           Skip k9s update
   --skip-kubectx       Skip kubectx/kubens update
   --skip-kubelogin     Skip kubelogin update
@@ -91,6 +93,7 @@ while [[ $# -gt 0 ]]; do
     --skip-yazi)         UPDATE_YAZI=false ;;
     --skip-atuin)        UPDATE_ATUIN=false ;;
     --skip-aspire)       UPDATE_ASPIRE=false ;;
+    --skip-t3-code)      UPDATE_T3_CODE=false ;;
     --skip-k9s)          UPDATE_K9S=false ;;
     --skip-kubectx)      UPDATE_KUBECTX=false ;;
     --skip-kubelogin)    UPDATE_KUBELOGIN=false ;;
@@ -457,6 +460,38 @@ update_aspire() {
   # Same flags as ensure_aspire in setup-ubuntu.sh: own directory, no rc-file edits.
   curl -fsSL https://aspire.dev/install.sh | bash -s -- --skip-path --install-path "$HOME/.aspire/bin"
   echo "✓ aspire updated to $(aspire --version 2>/dev/null | head -1)"
+}
+
+# T3 Code has its own updater: `t3 update` finds the newest release on the channel
+# the install came from, downloads it beside the old one, repoints the launcher and
+# the background service (`t3 up`) and prints its own version line. The service
+# restart interrupts agent sessions running in it, so no --yes: in a terminal it
+# asks first; without one it does not restart it. It never removes the version it
+# replaced (~0.5 GB each), so that is pruned here — unless the service still runs
+# it (restart declined) or a process still runs from it.
+update_t3_code() {
+  if ! ensure_command t3; then
+    echo "✓ T3 Code not installed, skipping"
+    return
+  fi
+  local t3_home="${T3CODE_HOME:-$HOME/.t3}" before after active dir
+  before=$(t3 --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+[^ ]*' | head -1 || true)
+  t3 update
+  hash -r 2>/dev/null || true
+  after=$(t3 --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+[^ ]*' | head -1 || true)
+  [[ -n "$before" && -n "$after" && "$before" != "$after" ]] || return 0
+
+  dir="$t3_home/runtime/versions/$before"
+  [[ -d "$dir" ]] || return 0
+  active=$(sed -n 's/.*"activeVersion": *"\([^"]*\)".*/\1/p' "$t3_home/runtime/service-state.json" 2>/dev/null || true)
+  if [[ "$active" == "$before" ]]; then
+    echo "⚠ The T3 Code service still runs $before — run 't3 service restart', then remove $dir"
+  elif pgrep -f "$dir/" >/dev/null 2>&1; then
+    echo "⚠ T3 Code $before is still running — remove $dir once it has stopped"
+  else
+    echo "→ Removing T3 Code $before (replaced by $after)"
+    rm -rf "$dir"
+  fi
 }
 
 update_k9s() {
@@ -888,6 +923,7 @@ TOTAL_STEPS=1  # always: Done
 [[ "$UPDATE_YAZI"         == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
 [[ "$UPDATE_ATUIN"        == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
 [[ "$UPDATE_ASPIRE"       == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
+[[ "$UPDATE_T3_CODE"      == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
 [[ "$UPDATE_K9S"          == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
 [[ "$UPDATE_KUBECTX"      == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
 [[ "$UPDATE_KUBELOGIN"    == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
@@ -912,6 +948,7 @@ TOTAL_STEPS=1  # always: Done
 [[ "$UPDATE_YAZI"        == "true" ]] && run_step "Updating yazi"              --skip-yazi         update_yazi
 [[ "$UPDATE_ATUIN"        == "true" ]] && run_step "Updating atuin"             --skip-atuin        update_atuin
 [[ "$UPDATE_ASPIRE"      == "true" ]] && run_step "Updating Aspire CLI"        --skip-aspire       update_aspire
+[[ "$UPDATE_T3_CODE"     == "true" ]] && run_step "Updating T3 Code"           --skip-t3-code      update_t3_code
 [[ "$UPDATE_K9S"         == "true" ]] && run_step "Updating k9s"               --skip-k9s          update_k9s
 [[ "$UPDATE_KUBECTX"     == "true" ]] && run_step "Updating kubectx/kubens"    --skip-kubectx      update_kubectx
 [[ "$UPDATE_KUBELOGIN"   == "true" ]] && run_step "Updating kubelogin"        --skip-kubelogin    update_kubelogin
