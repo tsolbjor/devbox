@@ -56,7 +56,7 @@ After the script finishes it prints your SSH public key and next steps.
 | Shell UX | 200 000-line history for bash and zsh (flushed per command), inline suggestions in a readable colour, PSReadLine-style accept keys (`→`, `Ctrl+→`, `Tab`), `Ctrl+R` history picker |
 | Dev tools | git, build-essential, ripgrep, fd, bat, eza, jq, yq, sops, wget, zip, git-delta, lazygit, glow, yazi, micro, GitHub CLI, 1Password CLI (`op`, see below), Node.js via fnm |
 | Desktop apps | 1Password (native Ubuntu only — on WSL the Windows app is the one to use; `INSTALL_1PASSWORD_APP=true` forces it) |
-| Agentic CLIs | Claude Code (native install, self-updating), Codex (npm global), T3 Code (`t3`, a browser GUI over those agents — its own installer; `update-ubuntu.sh` runs `t3 update`) |
+| Agentic CLIs | Claude Code (native install, self-updating), Codex (npm global), T3 Code (`t3`, native Ubuntu only — its own installer; `update-ubuntu.sh` runs `t3 update`. On WSL the Windows desktop app runs its own server in the distro, see [below](#t3-code-on-wsl)) |
 | Languages | .NET SDK (10 LTS, newest feature band, in `~/.dotnet` — Ubuntu's apt feed stops at 1xx), Aspire CLI, `dotnet outdated` (NuGet's `ncu`), Python (venv/pip/pipx/uv) |
 | Azure | Azure Developer CLI (`azd`) — provisions and deploys an Aspire AppHost |
 | Kubernetes | kubectl, helm, k9s, kubectx, kubens, stern, kubelogin (Entra auth for AKS); a kubeconfig per folder via mise (below) |
@@ -133,6 +133,23 @@ binary, so call `op.exe` there when it needs the app.
 
 On native Ubuntu, setup also installs the 1Password desktop app, and the same
 setting there lets the apt `op` unlock through it.
+
+## T3 Code on WSL
+
+On WSL, T3 Code is the Windows desktop app that `setup-windows.ps1` installs,
+following T3's own WSL instructions. In the app, open **Settings → Sharing &
+access** and select this distro, once per machine. The app then installs and
+updates its own server inside WSL, so agents run next to the code. Setup installs
+only the agent CLIs (Claude Code, Codex) here, and they are signed in here.
+
+Setup therefore installs no `t3` CLI on WSL (`INSTALL_T3_CODE=auto` installs it
+on native Ubuntu only). A CLI left by an earlier setup would compete with the
+app's server for `~/.t3`, so setup offers to remove it with `t3 uninstall`
+(`MIGRATE_WSL_T3_CODE=ask|yes|no`). Your projects and threads in
+`~/.t3/userdata` are kept, and `audit-ubuntu.sh` reports a leftover CLI. The same
+applies on Windows: a T3 CLI service there holds the app's own `~/.t3`, and the
+app then refuses to start ("This T3 home is unavailable"). `setup-windows.ps1`
+removes that service. See [ADR 0016](adr/0016-t3-code-desktop-app-with-wsl-backend.md).
 
 ## Customisation
 

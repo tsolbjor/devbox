@@ -368,6 +368,26 @@ if ($Config.CheckNativeApps) {
       }
     }
   }
+  # T3 Code on Windows is the desktop app (winget). A T3 CLI background service on
+  # the same home makes the app refuse to start ("This T3 home is unavailable").
+  # Same match as Get-T3CliService in setup-windows.ps1.
+  if ($setup.InstallT3Code) {
+    $t3Home = if ($env:T3CODE_HOME) { $env:T3CODE_HOME } else { Join-Path $env:USERPROFILE ".t3" }
+    $t3Versions = [regex]::Escape((Join-Path $t3Home "runtime\versions\"))
+    $t3Service = @(Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object {
+      # Only exec actions carry Execute/Arguments (StrictMode throws on COM ones).
+      @($_.Actions | Where-Object { $_.PSObject.Properties['Execute'] -and
+                                    "$($_.Execute) $($_.Arguments)" -match "__service-launcher" -and
+                                    "$($_.Execute) $($_.Arguments)" -match $t3Versions }).Count -gt 0
+    }) | Select-Object -First 1
+    if ($t3Service) {
+      Report-Drift "T3 Code CLI service ($($t3Service.TaskName)) holds $t3Home — the desktop app will not start" @(
+        "fix: .\setup-windows.ps1   (runs 't3 uninstall'; threads and settings are kept)"
+      )
+    } else {
+      Report-Ok "No T3 Code CLI service competing with the desktop app."
+    }
+  }
 }
 
 # ---------- VS Code extensions ----------

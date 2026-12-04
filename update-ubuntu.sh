@@ -469,9 +469,11 @@ update_aspire() {
 # asks first; without one it does not restart it. It never removes the version it
 # replaced (~0.5 GB each), so that is pruned here — unless the service still runs
 # it (restart declined) or a process still runs from it.
+# On WSL setup installs no `t3` (the Windows desktop app runs and updates its own
+# server in the distro), so this is a no-op there.
 update_t3_code() {
   if ! ensure_command t3; then
-    echo "✓ T3 Code not installed, skipping"
+    echo "✓ T3 Code CLI not installed, skipping (on WSL the desktop app updates its own server)"
     return
   fi
   local t3_home="${T3CODE_HOME:-$HOME/.t3}" before after active dir

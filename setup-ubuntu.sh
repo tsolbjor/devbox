@@ -127,10 +127,15 @@ MIGRATE_LEGACY_NODE="${MIGRATE_LEGACY_NODE:-ask}"      # ask | yes | no — move
 # lands in NPM_GLOBAL_PREFIX like ncu does, and `update-ubuntu.sh` bumps it with
 # the other globals.
 # T3 Code is a GUI over those agents, from its own installer (ensure_t3_code); it
-# does not update itself, so `update-ubuntu.sh` runs `t3 update`.
+# does not update itself, so `update-ubuntu.sh` runs `t3 update`. On WSL the
+# Windows desktop app is the one to use: select this distro under Settings →
+# Sharing & access and the app runs and updates its own server here (ADR 0016).
+# The CLI would only compete with it for ~/.t3, so WSL gets just the agent CLIs.
 INSTALL_CLAUDE_CODE="${INSTALL_CLAUDE_CODE:-true}"   # `claude` — native install, self-updating
 INSTALL_CODEX="${INSTALL_CODEX:-true}"               # `codex`  — @openai/codex
-INSTALL_T3_CODE="${INSTALL_T3_CODE:-true}"           # `t3`     — T3 Code CLI/server (t3.codes)
+INSTALL_T3_CODE="${INSTALL_T3_CODE:-auto}"           # `t3`     — T3 Code CLI/server (t3.codes) — auto: on native only
+MIGRATE_WSL_T3_CODE="${MIGRATE_WSL_T3_CODE:-ask}"    # ask | yes | no — on WSL, `t3 uninstall` a CLI install left by
+                                                     # an earlier setup (threads in ~/.t3/userdata are kept)
 CONFIGURE_WSL_CONF="${CONFIGURE_WSL_CONF:-auto}"   # merge /etc/wsl.conf — auto: on WSL only
 WSL_ENABLE_SYSTEMD="${WSL_ENABLE_SYSTEMD:-true}"   # requires Windows 11 22H2+ / WSL 2.0
 SET_ZSH_DEFAULT="${SET_ZSH_DEFAULT:-true}"
@@ -229,6 +234,7 @@ detect_devbox_env() {
   resolve_auto CONFIGURE_WSL_CONF
   resolve_auto USE_WINDOWS_GCM
   resolve_auto_native INSTALL_1PASSWORD_APP
+  resolve_auto_native INSTALL_T3_CODE
 }
 
 on_wsl() { [[ "$DEVBOX_ENV" == "wsl" ]]; }
@@ -942,6 +948,34 @@ ensure_t3_code() {
     echo "→ Installing T3 Code (t3.codes installer)"
     curl -fsSL https://t3.codes/install.sh | sh
     echo "✓ T3 Code installed ($("$launcher" --version 2>/dev/null | head -1)) — run 't3' in a project folder"
+  fi
+}
+
+# On WSL, T3 Code is the Windows desktop app's job (INSTALL_T3_CODE=auto → off):
+# it runs its own server runtime in the distro once the distro is selected under
+# Settings → Sharing & access. A CLI install left by an earlier setup — its
+# ~/.local/bin/t3 launcher, or the t3code.service user unit `t3 up` installs —
+# would hold the same ~/.t3, so it is removed, asking first
+# (MIGRATE_WSL_T3_CODE: ask | yes | no). `t3 uninstall` keeps ~/.t3/userdata,
+# so the app picks up the projects and threads.
+migrate_wsl_t3_cli() {
+  local launcher="$HOME/.local/bin/t3" unit=false
+  systemctl --user cat t3code.service >/dev/null 2>&1 && unit=true
+  if [[ ! -e "$launcher" && "$unit" == false ]]; then
+    echo "✓ No T3 Code CLI install in WSL — the Windows desktop app runs its own server here"
+    return 0
+  fi
+  echo "⚠ T3 Code CLI install found in WSL — on WSL the Windows desktop app manages T3's server instead"
+  if confirm_migrate "Run 't3 uninstall' (keeps your threads in ~/.t3/userdata)?" MIGRATE_WSL_T3_CODE; then
+    echo "→ Removing the T3 Code CLI from WSL"
+    if [[ -x "$launcher" ]]; then
+      "$launcher" uninstall --yes
+    else
+      # The launcher is gone but the unit is not: stop and remove the unit itself.
+      systemctl --user disable --now t3code.service || true
+      rm -f "$HOME/.config/systemd/user/t3code.service"
+      systemctl --user daemon-reload || true
+    fi
   fi
 }
 
@@ -2144,7 +2178,7 @@ TOTAL_STEPS=7  # apt update, base packages, zsh, fd shim, code dir, shell config
 [[ "$INSTALL_ZSH_PLUGINS" == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
 [[ "$INSTALL_NODE"       == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
 [[ "$INSTALL_CLAUDE_CODE" == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
-[[ "$INSTALL_T3_CODE"    == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
+{ [[ "$INSTALL_T3_CODE" == "true" ]] || on_wsl; } && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
 [[ "$INSTALL_DOTNET"     == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
 [[ "$INSTALL_ASPIRE"     == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
 [[ "$INSTALL_AZD"        == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
@@ -2372,6 +2406,9 @@ fi
 if [[ "$INSTALL_T3_CODE" == "true" ]]; then
   log "Installing T3 Code"
   ensure_t3_code
+elif on_wsl; then
+  log "Checking T3 Code (the Windows desktop app runs it on WSL)"
+  migrate_wsl_t3_cli
 fi
 
 if [[ "$INSTALL_DOTNET" == "true" ]]; then

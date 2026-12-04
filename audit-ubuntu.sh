@@ -101,9 +101,14 @@ mapfile -t EXPECTED_APT < <(
   } | sort -u
 )
 
+# On WSL, `t3` is not expected: the Windows T3 Code desktop app runs its own
+# server in the distro (INSTALL_T3_CODE=auto → native only; ADR 0016). The
+# "T3 Code" section below reports a CLI install left there instead.
+cmd_denylist="$CMD_DENYLIST"
+on_wsl && cmd_denylist="$cmd_denylist t3"
 mapfile -t EXPECTED_CMDS < <(
   grep -oE 'ensure_command [a-z0-9_-]+' "$SETUP" | awk '{print $2}' | sort -u \
-    | grep -vwE "$(echo "$CMD_DENYLIST" | tr ' ' '|')"
+    | grep -vwE "$(echo "$cmd_denylist" | tr ' ' '|')"
 )
 
 # binaries setup drops into /usr/local/bin (two tar patterns: plain and strip-components)
@@ -138,6 +143,18 @@ if [[ "$CHECK_CLIS" == "true" ]]; then
     fi
   done
   [[ $missing -eq 0 ]] && report_ok "All ${#EXPECTED_CMDS[@]} expected CLIs present."
+fi
+
+# ---------- T3 Code (WSL) ----------
+# Same markers migrate_wsl_t3_cli in setup-ubuntu.sh looks for.
+if [[ "$CHECK_CLIS" == "true" ]] && on_wsl; then
+  section "T3 Code"
+  if [[ -e "$HOME/.local/bin/t3" ]] || systemctl --user cat t3code.service >/dev/null 2>&1; then
+    report_drift "T3 Code CLI installed in WSL — the Windows desktop app runs its own server here and competes with it for ~/.t3" \
+      "fix: bash setup-ubuntu.sh   (offers 't3 uninstall'; threads in ~/.t3/userdata are kept; MIGRATE_WSL_T3_CODE=yes to skip the prompt)"
+  else
+    report_ok "No T3 Code CLI in WSL — select this distro in the desktop app under Settings → Sharing & access."
+  fi
 fi
 
 # ---------- config drift ----------

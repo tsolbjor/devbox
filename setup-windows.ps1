@@ -45,6 +45,9 @@ $Config = @{
   InstallCodex           = $true   # `codex`  — OpenAI.Codex
   # T3 Code (t3.codes) — a desktop GUI over those agent CLIs. winget's package is
   # the desktop app, and like Codex it stays current through `winget upgrade --all`.
+  # A T3 CLI background service sharing its home is removed (Remove-T3CliService).
+  # For code in WSL, select the distro in the app (Settings → Sharing & access):
+  # the app runs its own server there, and setup-ubuntu.sh installs no `t3` on WSL.
   InstallT3Code          = $true   # T3Tools.T3Code
 
   # Starship — cross-shell prompt engine; configures PowerShell profiles for PS5 and PS7
@@ -1283,6 +1286,53 @@ function Ensure-ClaudeCode {
   }
 }
 
+# The T3 Code CLI's background service (`t3 up` / `t3 service install`) as found
+# on this machine: a per-user scheduled task running
+# <home>\runtime\versions\<v>\t3.exe __service-launcher --base-dir <home>.
+# Returns the task and that t3.exe, or $null. audit-windows.ps1 repeats the same
+# match, since it does not load this script.
+function Get-T3CliService {
+  $t3Home = if ($env:T3CODE_HOME) { $env:T3CODE_HOME } else { Join-Path $env:USERPROFILE ".t3" }
+  $versions = Join-Path $t3Home "runtime\versions\"
+  foreach ($task in @(Get-ScheduledTask -ErrorAction SilentlyContinue)) {
+    # Only exec actions carry Execute/Arguments; COM-handler actions have neither,
+    # and StrictMode throws on the missing property.
+    foreach ($action in @($task.Actions | Where-Object { $_.PSObject.Properties['Execute'] })) {
+      $line = "$($action.Execute) $($action.Arguments)"
+      if ($line -notmatch '__service-launcher') { continue }
+      $m = [regex]::Match($line, '"?(' + [regex]::Escape($versions) + '[^"]+?\\t3\.exe)"?')
+      if ($m.Success) {
+        return [pscustomobject]@{ Task = $task; Exe = $m.Groups[1].Value; Home = $t3Home }
+      }
+    }
+  }
+  return $null
+}
+
+# T3 Code on Windows is the desktop app. The app refuses to start while the CLI's
+# background service holds the same T3 home ("This T3 home is unavailable"), and
+# both default to ~/.t3. So a CLI service found there is removed: `t3 uninstall`
+# stops it and deletes its task, launcher and runtime versions, and keeps projects,
+# threads and settings under userdata, which the app then reads. For code in WSL
+# the app runs its own server in the distro, once selected under Settings →
+# Sharing & access — T3's documented WSL setup.
+function Remove-T3CliService {
+  $svc = Get-T3CliService
+  if (-not $svc) {
+    Write-Host "✓ No T3 Code CLI service competing with the desktop app" -ForegroundColor Green
+    return
+  }
+  Write-Host "→ Removing the T3 Code CLI service ($($svc.Task.TaskName)) — it locks $($svc.Home) against the desktop app" -ForegroundColor Cyan
+  # Runs from its own version folder: t3.exe loads node_modules next to it, and
+  # defers deleting that folder until it exits.
+  & $svc.Exe uninstall --base-dir $svc.Home --yes
+  if ($LASTEXITCODE -ne 0 -or (Get-T3CliService)) {
+    Write-Warning "T3 Code CLI service still present. Remove it by hand: & '$($svc.Exe)' uninstall --base-dir '$($svc.Home)'"
+  } else {
+    Write-Host "✓ T3 Code CLI service removed; threads and settings kept in $($svc.Home)\userdata" -ForegroundColor Green
+  }
+}
+
 # Node comes from fnm, as on the WSL side (ensure_node): client repos pin their own
 # Node (.nvmrc / .node-version / package.json engines) and fnm switches on `cd`.
 # NodeMajorVersion is only the default. Versions install side by side, so bumping
@@ -1759,7 +1809,7 @@ if ($Config.InstallAzureFunctionsCoreTools) { Install-WingetPackage -Id "Microso
 if ($Config.InstallAspire)           { Install-WingetPackage -Id "Microsoft.Aspire" }
 if ($Config.InstallClaudeCode)      { Ensure-ClaudeCode }
 if ($Config.InstallCodex)           { Install-WingetPackage -Id "OpenAI.Codex" }
-if ($Config.InstallT3Code)          { Install-WingetPackage -Id "T3Tools.T3Code" }
+if ($Config.InstallT3Code)          { Install-WingetPackage -Id "T3Tools.T3Code"; Remove-T3CliService }
 
 if ($Config.Fonts.Count -gt 0) {
   Show-Progress "Installing fonts"
