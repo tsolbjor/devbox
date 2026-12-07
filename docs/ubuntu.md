@@ -82,16 +82,16 @@ pick a client's cluster and Azure tenant:
   start from that shell, and azd, which setup points at az's login.
 
 Put the `mise.toml` in the folder *above* a client's repos. One file covers all of
-them, and no credentials path lands in a repo:
+them, and no credentials path lands in a repo. `new-client` writes and trusts it in
+the current directory, naming both paths after the folder:
 
 ```bash
-mkdir -p ~/.kube/clients && chmod 700 ~/.kube ~/.kube/clients
-cat > ~/code/acme/mise.toml <<'EOF'
-[env]
-KUBECONFIG       = "{{env.HOME}}/.kube/clients/acme.yaml"
-AZURE_CONFIG_DIR = "{{env.HOME}}/.azure-clients/acme"
-EOF
-mise trust ~/code/acme       # once, and again whenever the file changes
+cd ~/code && mkdir acme && cd acme
+new-client                   # or, from ~/code: new-client acme
+cat mise.toml
+# [env]
+# KUBECONFIG       = "{{env.HOME}}/.kube/clients/acme.yaml"
+# AZURE_CONFIG_DIR = "{{env.HOME}}/.azure-clients/acme"
 
 cd ~/code/acme/some-repo
 az login --tenant <tenant>                                         # lands in the folder's AZURE_CONFIG_DIR
@@ -100,7 +100,11 @@ kubelogin convert-kubeconfig -l azurecli                           # Entra clust
 k9s
 ```
 
-Write `{{env.HOME}}`, not `~`: mise does not expand `~` in `[env]` values. az
+`new-client` never overwrites an existing `mise.toml`. It refuses `~` and `~/code`
+itself, because a file there would cover every client. It also creates
+`~/.kube/clients` (mode 700). The file is yours to extend, for example with
+`AZURE_SUBSCRIPTION_ID` or a `[tools]` table. Run `mise trust` again after each
+edit. To write one by hand, use `{{env.HOME}}`, not `~`: mise does not expand `~` in `[env]` values. az
 extensions stay shared, because setup sets `AZURE_EXTENSION_DIR` to one directory.
 Entering or leaving the folder prints the variables that changed (`mise
 +AZURE_CONFIG_DIR +KUBECONFIG`, names only); `mise env` shows their values.

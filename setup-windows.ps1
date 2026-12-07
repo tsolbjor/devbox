@@ -1093,6 +1093,36 @@ if (Get-Command mise -ErrorAction SilentlyContinue) {
   $env:MISE_PWSH_CHPWD_WARNING = '0'
   $env:MISE_STATUS_SHOW_ENV = '1'
   (& mise activate pwsh) | Out-String | Invoke-Expression
+
+  # New-Client [name]: a trusted mise.toml in the current directory (or in .\<name>,
+  # created if missing) that gives the folder tree its own KUBECONFIG and
+  # AZURE_CONFIG_DIR, both named after the folder. Never in ~, ~\code or D:\code
+  # itself, where it would cover every client, and an existing mise.toml is never
+  # overwritten. The bash/zsh counterpart is new-client (setup-ubuntu.sh).
+  function global:New-Client {
+    param([string]$Name)
+    $here = (Get-Location -PSProvider FileSystem).ProviderPath
+    $dir = if ($Name) { Join-Path $here $Name.TrimEnd('\', '/') } else { $here }
+    $dir = [System.IO.Path]::GetFullPath($dir).TrimEnd('\', '/')
+    $Name = Split-Path $dir -Leaf
+    if ($Name -notmatch '^[A-Za-z0-9_-][A-Za-z0-9._-]*$') {
+      Write-Warning "usage: New-Client [name] - the folder name must be letters, digits, . _ - (got '$Name')"; return
+    }
+    if (@($HOME, (Join-Path $HOME 'code'), 'D:\code') -contains $dir) {
+      Write-Warning "not in $dir itself: its mise.toml would cover every client - cd into the client's folder first"; return
+    }
+    $toml = Join-Path $dir 'mise.toml'
+    if (Test-Path $toml) { Write-Warning "$toml already exists - left as it is"; return }
+    New-Item -ItemType Directory -Force -Path $dir, (Join-Path $HOME '.kube\clients') | Out-Null
+    @('[env]',
+      "KUBECONFIG       = `"{{env.USERPROFILE}}/.kube/clients/$($Name).yaml`"",
+      "AZURE_CONFIG_DIR = `"{{env.USERPROFILE}}/.azure-clients/$($Name)`"") |
+      Set-Content -Path $toml -Encoding ascii
+    & mise trust $dir
+    if ($LASTEXITCODE -eq 0) {
+      Write-Host "$toml (KUBECONFIG ~\.kube\clients\$($Name).yaml, AZURE_CONFIG_DIR ~\.azure-clients\$($Name))"
+    }
+  }
 }
 # --- end devbox block ---
 '@

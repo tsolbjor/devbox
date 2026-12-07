@@ -1649,7 +1649,9 @@ OPEXE
 # oh-my-zsh ran above), starship's prompt must be the one left standing, and
 # starship's per-prompt hook must run before mise's.
 render_devbox_prompt_tools() {
-  local shell="$1"
+  local shell="$1" code_dir="$CODE_DIR"
+  # As $HOME/... when under the home directory, like the fnm and dotnet paths above.
+  [[ "$code_dir" == "$HOME/"* ]] && code_dir="\$HOME/${code_dir#"$HOME"/}"
   if [[ "$INSTALL_ZOXIDE" == "true" ]]; then
     cat <<ZOX
 
@@ -1675,7 +1677,37 @@ STAR
 # makes the hook name the variables it changes on cd ("mise +KUBECONFIG"): names only,
 # never values.
 export MISE_STATUS_SHOW_ENV=1
-if command -v mise >/dev/null 2>&1; then eval "\$(mise activate $shell)"; fi
+if command -v mise >/dev/null 2>&1; then
+  eval "\$(mise activate $shell)"
+
+  # new-client [name]: a trusted mise.toml in the current directory (or in ./<name>,
+  # created if missing) that gives the folder tree its own KUBECONFIG and
+  # AZURE_CONFIG_DIR, both named after the folder. Never in ~ or $code_dir itself,
+  # where it would cover every client, and an existing mise.toml is never
+  # overwritten. The pwsh counterpart is New-Client (setup-windows.ps1).
+  new-client() {
+    local dir="\$PWD" name
+    [ \$# -gt 0 ] && dir="\$PWD/\${1%/}"
+    name="\${dir##*/}"
+    case "\$name" in
+      ''|.*|*[!A-Za-z0-9._-]*)
+        echo "usage: new-client [name] — the folder name must be letters, digits, . _ - (got '\$name')" >&2; return 2 ;;
+    esac
+    case "\$dir" in
+      "\$HOME"|"$code_dir")
+        echo "⚠ not in \$dir itself: its mise.toml would cover every client — cd into the client's folder first" >&2; return 2 ;;
+    esac
+    if [ -e "\$dir/mise.toml" ]; then
+      echo "⚠ \$dir/mise.toml already exists — left as it is" >&2; return 1
+    fi
+    mkdir -p "\$dir" "\$HOME/.kube/clients" || return 1
+    chmod 700 "\$HOME/.kube" "\$HOME/.kube/clients" || return 1
+    printf '[env]\nKUBECONFIG       = "{{env.HOME}}/.kube/clients/%s.yaml"\nAZURE_CONFIG_DIR = "{{env.HOME}}/.azure-clients/%s"\n' \\
+      "\$name" "\$name" > "\$dir/mise.toml" || return 1
+    mise trust "\$dir" || return 1
+    echo "✓ \$dir/mise.toml (KUBECONFIG ~/.kube/clients/\$name.yaml, AZURE_CONFIG_DIR ~/.azure-clients/\$name)"
+  }
+fi
 MISE
   fi
   cat <<DIRENV

@@ -93,13 +93,12 @@ A trusted `mise.toml` above a client's repos sets `KUBECONFIG` and
 `AZURE_CONFIG_DIR` while you are inside that folder:
 
 ```powershell
-New-Item -ItemType Directory -Force "$HOME\.kube\clients" | Out-Null
-@'
-[env]
-KUBECONFIG       = "{{env.USERPROFILE}}/.kube/clients/acme.yaml"
-AZURE_CONFIG_DIR = "{{env.USERPROFILE}}/.azure-clients/acme"
-'@ | Set-Content D:\code\acme\mise.toml
-mise trust D:\code\acme      # once, and again whenever the file changes
+Set-Location D:\code; mkdir acme; Set-Location acme
+New-Client                   # or, from D:\code: New-Client acme
+# writes and trusts mise.toml:
+# [env]
+# KUBECONFIG       = "{{env.USERPROFILE}}/.kube/clients/acme.yaml"
+# AZURE_CONFIG_DIR = "{{env.USERPROFILE}}/.azure-clients/acme"
 
 Set-Location D:\code\acme\some-repo
 az login --tenant <tenant>
@@ -108,8 +107,11 @@ kubelogin convert-kubeconfig -l azurecli
 k9s
 ```
 
-Write `{{env.USERPROFILE}}`: Windows has no `HOME` variable, and mise does not
-expand `~`. Windows and WSL keep separate files, so a client you use from both has
+`New-Client` is defined in the mise profile block. It names both paths after the
+folder and never overwrites an existing `mise.toml`. It refuses `~`, `~\code` and
+`D:\code` itself, because a file there would cover every client. Run `mise trust`
+again after editing the file. To write one by hand, use `{{env.USERPROFILE}}`:
+Windows has no `HOME` variable, and mise does not expand `~`. Windows and WSL keep separate files, so a client you use from both has
 a `mise.toml` and a login on each side.
 
 mise wraps the prompt function, so its profile block must stay below the Starship
