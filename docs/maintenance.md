@@ -11,13 +11,13 @@ nothing new, only upgrade what's there. Safe to rerun anytime.
 
 ```powershell
 # Windows — as Administrator: OS updates, Defender defs, Store apps, WSL,
-# winget upgrade --all, latest Node patch (fnm), global npm packages
+# winget upgrade --all, latest Node patch (fnm), global npm packages, OpenCode
 .\update-windows.ps1
 ```
 
 ```bash
 # Ubuntu (WSL or native): apt upgrade + fnm and the latest Node patch, starship, zoxide,
-# git-delta, lazygit, stern, glow, yq, sops, yazi, k9s, kubectx, T3 Code, the .NET SDKs (newest feature band per major),
+# git-delta, lazygit, stern, glow, yq, sops, yazi, k9s, kubectx, OpenCode, T3 Code, the .NET SDKs (newest feature band per major),
 # npm globals, pipx tools. Use --skip-<tool> to opt out.
 bash update-ubuntu.sh
 ```

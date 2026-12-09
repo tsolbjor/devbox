@@ -11,6 +11,7 @@ $Config = @{
   WingetUpgradeAll   = $true   # winget upgrade --all
   UpdateNode         = $true   # latest patch of the fnm default Node major (fnm itself rides winget)
   UpdateNpmGlobals   = $true   # reinstall outdated npm globals (npm outdated -g) if npm is available
+  UpdateOpenCode     = $true   # OpenCode — not in winget; reinstalls the native build when a newer one is out
 }
 
 # =========================
@@ -336,6 +337,72 @@ function Update-NpmGlobals {
 $script:currentStep = 0
 $script:totalSteps  = 0
 
+# OpenCode is no winget package (see Ensure-OpenCode in setup-windows.ps1), so
+# `winget upgrade --all` never sees it. Same download as setup: the function
+# below is a copy of setup-windows.ps1's — keep the two in step.
+function Install-OpenCodeRelease {
+  param([Parameter(Mandatory)][string]$BinDir)
+  $meta = Invoke-RestMethod -Uri "https://opencode.ai/update/api/latest/cli/npm" -UseBasicParsing
+  $version = $meta.version
+  $scope = "$($meta.metadata.package)" -replace '/cli$', ''
+  if (-not $version -or -not $scope) { throw "Could not read the latest OpenCode version from opencode.ai" }
+
+  $arch = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString()
+  $target = if ($arch -eq "Arm64") { "windows-arm64" } else { "windows-x64" }
+  if ($target -eq "windows-x64") {
+    if (-not ("Devbox.CpuFeatures" -as [type])) {
+      Add-Type -Namespace Devbox -Name CpuFeatures -MemberDefinition `
+        '[DllImport("kernel32.dll")] public static extern bool IsProcessorFeaturePresent(int feature);'
+    }
+    if (-not [Devbox.CpuFeatures]::IsProcessorFeaturePresent(40)) { $target = "$target-baseline" }   # 40 = AVX2
+  }
+
+  $pkg = Invoke-RestMethod -Uri "https://registry.npmjs.org/$scope%2fcli-$target/$version" -UseBasicParsing
+  $integrity = "$($pkg.dist.integrity)"
+  if ($integrity -notmatch '^sha512-(.+)$') { throw "No sha512 integrity for $scope/cli-$target@$version" }
+  $expected = ([System.Convert]::FromBase64String($Matches[1]) | ForEach-Object { $_.ToString("x2") }) -join ''
+
+  $tmp = Join-Path $env:TEMP "opencode-$version-$PID"
+  New-Item -ItemType Directory -Path $tmp -Force | Out-Null
+  try {
+    $tgz = Join-Path $tmp "cli.tgz"
+    Invoke-WebRequest -Uri $pkg.dist.tarball -OutFile $tgz -UseBasicParsing
+    $actual = (Get-FileHash -Path $tgz -Algorithm SHA512).Hash.ToLowerInvariant()
+    if ($actual -ne $expected) { throw "OpenCode $version download failed its sha512 check" }
+    # tar.exe (bsdtar) ships with Windows 10 1803+; System32 so Git's GNU tar,
+    # which reads C: as a remote host, cannot win the PATH lookup.
+    & "$env:SystemRoot\System32\tar.exe" -xzf $tgz -C $tmp
+    if ($LASTEXITCODE -ne 0) { throw "Extracting OpenCode $version failed (tar exit $LASTEXITCODE)" }
+    New-Item -ItemType Directory -Path $BinDir -Force | Out-Null
+    # Fails while opencode.exe runs (Windows locks it) — the error says so.
+    Move-Item -Path (Join-Path $tmp "package\bin\opencode.exe") -Destination (Join-Path $BinDir "opencode.exe") -Force
+  } finally {
+    Remove-Item -Path $tmp -Recurse -Force -ErrorAction SilentlyContinue
+  }
+  return $version
+}
+
+function Update-OpenCode {
+  $binDir = Join-Path $env:USERPROFILE ".opencode\bin"
+  $exe = Join-Path $binDir "opencode.exe"
+  if (-not (Test-Path $exe)) {
+    Write-Host "✓ OpenCode not installed, skipping" -ForegroundColor Green
+    return
+  }
+  # `opencode --version` may carry a name or a leading v; trim as its installer does.
+  $current = "$(& $exe --version 2>$null | Select-Object -First 1)".Trim()
+  $current = ($current -split '\s+')[-1] -replace '^v', ''
+  $latest = (Invoke-RestMethod -Uri "https://opencode.ai/update/api/latest/cli/npm" -UseBasicParsing).version
+  if (-not $latest) { throw "Could not read the latest OpenCode version from opencode.ai" }
+  if ($current -eq $latest) {
+    Write-Host "✓ OpenCode already at latest ($current)" -ForegroundColor Green
+    return
+  }
+  Write-Host "→ Updating OpenCode: $current → $latest" -ForegroundColor Cyan
+  $ver = Install-OpenCodeRelease -BinDir $binDir
+  Write-Host "✓ OpenCode updated to $ver" -ForegroundColor Green
+}
+
 # No Write-Progress: its bar stays up while winget/npm write, and when their
 # output scrolls the window the bar puts back the stale text it drew over.
 function Show-Progress {
@@ -378,6 +445,7 @@ if ($Config.UpdatePSModules)  { $totalSteps++ }
 if ($Config.WingetUpgradeAll) { $totalSteps++ }
 if ($Config.UpdateNode)       { $totalSteps++ }
 if ($Config.UpdateNpmGlobals) { $totalSteps++ }
+if ($Config.UpdateOpenCode)   { $totalSteps++ }
 $script:totalSteps = $totalSteps
 
 if ($Config.UpdateWindowsOS)  { Invoke-Step "Installing Windows Updates"       { Update-WindowsOS } }
@@ -389,6 +457,7 @@ if ($Config.WingetUpgradeAll) { Invoke-Step "Upgrading all winget packages"    {
 # After winget: that is what updates fnm itself.
 if ($Config.UpdateNode)       { Invoke-Step "Updating Node (fnm)"              { Update-Node } }
 if ($Config.UpdateNpmGlobals) { Invoke-Step "Updating global npm packages"     { Update-NpmGlobals } }
+if ($Config.UpdateOpenCode)   { Invoke-Step "Updating OpenCode"                { Update-OpenCode } }
 
 Show-Progress "Done"
 if ($script:failures.Count -gt 0) {

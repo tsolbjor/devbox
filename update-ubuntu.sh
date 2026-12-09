@@ -17,6 +17,7 @@ UPDATE_SOPS="${UPDATE_SOPS:-true}"
 UPDATE_YAZI="${UPDATE_YAZI:-true}"
 UPDATE_ATUIN="${UPDATE_ATUIN:-true}"
 UPDATE_ASPIRE="${UPDATE_ASPIRE:-true}"               # aspire CLI (re-runs the aspire.dev installer)
+UPDATE_OPENCODE="${UPDATE_OPENCODE:-true}"           # OpenCode (re-runs the opencode.ai installer)
 UPDATE_T3_CODE="${UPDATE_T3_CODE:-true}"             # T3 Code (`t3 update`, then prunes the replaced version)
 UPDATE_K9S="${UPDATE_K9S:-true}"
 UPDATE_KUBECTX="${UPDATE_KUBECTX:-true}"
@@ -61,6 +62,7 @@ Usage: update-ubuntu.sh [options]
   --skip-yazi          Skip yazi update
   --skip-atuin         Skip atuin update
   --skip-aspire        Skip Aspire CLI update
+  --skip-opencode      Skip OpenCode update
   --skip-t3-code       Skip T3 Code update
   --skip-k9s           Skip k9s update
   --skip-kubectx       Skip kubectx/kubens update
@@ -93,6 +95,7 @@ while [[ $# -gt 0 ]]; do
     --skip-yazi)         UPDATE_YAZI=false ;;
     --skip-atuin)        UPDATE_ATUIN=false ;;
     --skip-aspire)       UPDATE_ASPIRE=false ;;
+    --skip-opencode)     UPDATE_OPENCODE=false ;;
     --skip-t3-code)      UPDATE_T3_CODE=false ;;
     --skip-k9s)          UPDATE_K9S=false ;;
     --skip-kubectx)      UPDATE_KUBECTX=false ;;
@@ -460,6 +463,35 @@ update_aspire() {
   # Same flags as ensure_aspire in setup-ubuntu.sh: own directory, no rc-file edits.
   curl -fsSL https://aspire.dev/install.sh | bash -s -- --skip-path --install-path "$HOME/.aspire/bin"
   echo "✓ aspire updated to $(aspire --version 2>/dev/null | head -1)"
+}
+
+# OpenCode's built-in updater only notifies by default, and what it does depends
+# on how it was installed; re-running the installer is the one path that matches
+# ensure_opencode in setup-ubuntu.sh. Its "latest" endpoint is the one the
+# installer itself reads. `opencode --version` may carry a name or a leading v,
+# so it is trimmed the way the installer trims it.
+update_opencode() {
+  if ! ensure_command opencode; then
+    echo "✓ OpenCode not installed, skipping"
+    return
+  fi
+  local current latest
+  current=$(opencode --version 2>/dev/null | head -1)
+  current="${current##* }"; current="${current#v}"
+  latest=$(curl -fsSL https://opencode.ai/update/api/latest/cli/npm \
+    | sed -n 's/.*"version":"\([^"]*\)".*/\1/p') || return 1
+  if [[ -z "$latest" ]]; then
+    echo "⚠ Could not read the latest OpenCode version" >&2
+    return 1
+  fi
+  if [[ "$current" == "$latest" ]]; then
+    echo "✓ OpenCode already at latest ($current)"
+    return
+  fi
+  echo "→ Updating OpenCode: $current → $latest"
+  # Same flags as ensure_opencode in setup-ubuntu.sh: no rc-file edits.
+  curl -fsSL https://opencode.ai/v2/install | bash -s -- --no-modify-path --version "$latest"
+  echo "✓ OpenCode updated to $(opencode --version 2>/dev/null | head -1)"
 }
 
 # T3 Code has its own updater: `t3 update` finds the newest release on the channel
@@ -925,6 +957,7 @@ TOTAL_STEPS=1  # always: Done
 [[ "$UPDATE_YAZI"         == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
 [[ "$UPDATE_ATUIN"        == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
 [[ "$UPDATE_ASPIRE"       == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
+[[ "$UPDATE_OPENCODE"     == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
 [[ "$UPDATE_T3_CODE"      == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
 [[ "$UPDATE_K9S"          == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
 [[ "$UPDATE_KUBECTX"      == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
@@ -950,6 +983,7 @@ TOTAL_STEPS=1  # always: Done
 [[ "$UPDATE_YAZI"        == "true" ]] && run_step "Updating yazi"              --skip-yazi         update_yazi
 [[ "$UPDATE_ATUIN"        == "true" ]] && run_step "Updating atuin"             --skip-atuin        update_atuin
 [[ "$UPDATE_ASPIRE"      == "true" ]] && run_step "Updating Aspire CLI"        --skip-aspire       update_aspire
+[[ "$UPDATE_OPENCODE"    == "true" ]] && run_step "Updating OpenCode"          --skip-opencode     update_opencode
 [[ "$UPDATE_T3_CODE"     == "true" ]] && run_step "Updating T3 Code"           --skip-t3-code      update_t3_code
 [[ "$UPDATE_K9S"         == "true" ]] && run_step "Updating k9s"               --skip-k9s          update_k9s
 [[ "$UPDATE_KUBECTX"     == "true" ]] && run_step "Updating kubectx/kubens"    --skip-kubectx      update_kubectx

@@ -368,6 +368,21 @@ if ($Config.CheckNativeApps) {
       }
     }
   }
+  # OpenCode has no winget package; Ensure-OpenCode puts it in ~/.opencode/bin.
+  if ($setup.InstallOpenCode) {
+    $openCodeExe = Join-Path $env:USERPROFILE ".opencode\bin\opencode.exe"
+    if (-not (Test-Path $openCodeExe)) {
+      Report-Drift "Missing (setup installs it, not present): OpenCode" @(
+        "install: .\setup-windows.ps1"
+      )
+    } elseif (-not (Get-Command "opencode" -ErrorAction SilentlyContinue)) {
+      Report-Drift "OpenCode is installed but not on PATH: $openCodeExe" @(
+        "fix: .\setup-windows.ps1   (adds $(Split-Path $openCodeExe) to the user PATH)"
+      )
+    } else {
+      Report-Ok "OpenCode installed ($openCodeExe) — update-windows.ps1 keeps it current."
+    }
+  }
   # T3 Code on Windows is the desktop app (winget). A T3 CLI background service on
   # the same home makes the app refuse to start ("This T3 home is unavailable").
   # Same match as Get-T3CliService in setup-windows.ps1.

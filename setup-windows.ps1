@@ -35,14 +35,20 @@ $Config = @{
   InstallAspire          = $true   # `aspire` CLI via winget (Microsoft.Aspire). Self-contained binary —
                                    # a .NET SDK is only needed to build/run an AppHost, not to install it.
 
-  # Agentic CLIs. Both are native builds (Codex's winget package is the Rust
-  # binary, not the npm JS wrapper), so neither carries a Node dependency. They
+  # Agentic CLIs. All are native builds (Codex's winget package is the Rust
+  # binary, not the npm JS wrapper), so none carries a Node dependency. They
   # differ in how they stay current: Claude Code comes from Anthropic's own
   # installer and updates itself in the background (see Ensure-ClaudeCode), so it
-  # is the one app here outside winget; Codex has no self-updater and rides
+  # stays outside winget; Codex has no self-updater and rides
   # `winget upgrade --all` in update-windows.ps1 like every other app.
   InstallClaudeCode      = $true   # `claude` — native install, self-updating
   InstallCodex           = $true   # `codex`  — OpenAI.Codex
+  # OpenCode (opencode.ai) — a provider-agnostic agent CLI. It has no winget
+  # package, and its npm package is a wrapper whose postinstall picks the binary
+  # (npm skips postinstall scripts it was not told to allow), so Ensure-OpenCode
+  # fetches the native build itself into ~/.opencode/bin, where opencode.ai's own
+  # installer puts it. update-windows.ps1 refreshes it (Update-OpenCode).
+  InstallOpenCode        = $true   # `opencode`
   # T3 Code (t3.codes) — a desktop GUI over those agent CLIs. winget's package is
   # the desktop app, and like Codex it stays current through `winget upgrade --all`.
   # A T3 CLI background service sharing its home is removed (Remove-T3CliService).
@@ -1316,6 +1322,77 @@ function Ensure-ClaudeCode {
   }
 }
 
+# OpenCode (opencode.ai), from the same native build its installer script fetches:
+# the npm registry's @opencode/cli-windows-<arch> tarball, holding one opencode.exe.
+# That script needs Git Bash on Windows, so the few steps it takes are done here,
+# plus a check of the tarball against the registry's sha512 integrity, which the
+# script skips. The target follows its rules: arm64 on ARM, else x64, and the
+# "baseline" x64 build on a CPU without AVX2. Per-user like Claude Code.
+# Install-OpenCodeRelease is repeated in update-windows.ps1 — keep the two in step.
+function Install-OpenCodeRelease {
+  param([Parameter(Mandatory)][string]$BinDir)
+  $meta = Invoke-RestMethod -Uri "https://opencode.ai/update/api/latest/cli/npm" -UseBasicParsing
+  $version = $meta.version
+  $scope = "$($meta.metadata.package)" -replace '/cli$', ''
+  if (-not $version -or -not $scope) { throw "Could not read the latest OpenCode version from opencode.ai" }
+
+  $arch = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString()
+  $target = if ($arch -eq "Arm64") { "windows-arm64" } else { "windows-x64" }
+  if ($target -eq "windows-x64") {
+    if (-not ("Devbox.CpuFeatures" -as [type])) {
+      Add-Type -Namespace Devbox -Name CpuFeatures -MemberDefinition `
+        '[DllImport("kernel32.dll")] public static extern bool IsProcessorFeaturePresent(int feature);'
+    }
+    if (-not [Devbox.CpuFeatures]::IsProcessorFeaturePresent(40)) { $target = "$target-baseline" }   # 40 = AVX2
+  }
+
+  $pkg = Invoke-RestMethod -Uri "https://registry.npmjs.org/$scope%2fcli-$target/$version" -UseBasicParsing
+  $integrity = "$($pkg.dist.integrity)"
+  if ($integrity -notmatch '^sha512-(.+)$') { throw "No sha512 integrity for $scope/cli-$target@$version" }
+  $expected = ([System.Convert]::FromBase64String($Matches[1]) | ForEach-Object { $_.ToString("x2") }) -join ''
+
+  $tmp = Join-Path $env:TEMP "opencode-$version-$PID"
+  New-Item -ItemType Directory -Path $tmp -Force | Out-Null
+  try {
+    $tgz = Join-Path $tmp "cli.tgz"
+    Invoke-WebRequest -Uri $pkg.dist.tarball -OutFile $tgz -UseBasicParsing
+    $actual = (Get-FileHash -Path $tgz -Algorithm SHA512).Hash.ToLowerInvariant()
+    if ($actual -ne $expected) { throw "OpenCode $version download failed its sha512 check" }
+    # tar.exe (bsdtar) ships with Windows 10 1803+; System32 so Git's GNU tar,
+    # which reads C: as a remote host, cannot win the PATH lookup.
+    & "$env:SystemRoot\System32\tar.exe" -xzf $tgz -C $tmp
+    if ($LASTEXITCODE -ne 0) { throw "Extracting OpenCode $version failed (tar exit $LASTEXITCODE)" }
+    New-Item -ItemType Directory -Path $BinDir -Force | Out-Null
+    # Fails while opencode.exe runs (Windows locks it) — the error says so.
+    Move-Item -Path (Join-Path $tmp "package\bin\opencode.exe") -Destination (Join-Path $BinDir "opencode.exe") -Force
+  } finally {
+    Remove-Item -Path $tmp -Recurse -Force -ErrorAction SilentlyContinue
+  }
+  return $version
+}
+
+function Ensure-OpenCode {
+  $binDir = Join-Path $env:USERPROFILE ".opencode\bin"
+  $exe = Join-Path $binDir "opencode.exe"
+  if (Test-Path $exe) {
+    $ver = (& $exe --version 2>$null | Select-Object -First 1)
+    Write-Host "✓ OpenCode already installed ($ver)" -ForegroundColor Green
+  } else {
+    Write-Host "→ Installing OpenCode (native build)" -ForegroundColor Cyan
+    $ver = Install-OpenCodeRelease -BinDir $binDir
+    Write-Host "✓ OpenCode $ver installed — run 'opencode', then /connect to sign in" -ForegroundColor Green
+  }
+
+  $userPath = [System.Environment]::GetEnvironmentVariable("Path", "User")
+  if (@("$userPath" -split ';') -contains $binDir) {
+    Write-Host "✓ $binDir already on user PATH" -ForegroundColor Green
+  } else {
+    Write-Host "→ Adding $binDir to user PATH" -ForegroundColor Cyan
+    [System.Environment]::SetEnvironmentVariable("Path", ("$userPath".TrimEnd(';') + ";$binDir"), "User")
+    $env:Path += ";$binDir"
+  }
+}
+
 # The T3 Code CLI's background service (`t3 up` / `t3 service install`) as found
 # on this machine: a per-user scheduled task running
 # <home>\runtime\versions\<v>\t3.exe __service-launcher --base-dir <home>.
@@ -1839,6 +1916,7 @@ if ($Config.InstallAzureFunctionsCoreTools) { Install-WingetPackage -Id "Microso
 if ($Config.InstallAspire)           { Install-WingetPackage -Id "Microsoft.Aspire" }
 if ($Config.InstallClaudeCode)      { Ensure-ClaudeCode }
 if ($Config.InstallCodex)           { Install-WingetPackage -Id "OpenAI.Codex" }
+if ($Config.InstallOpenCode)        { Ensure-OpenCode }
 if ($Config.InstallT3Code)          { Install-WingetPackage -Id "T3Tools.T3Code"; Remove-T3CliService }
 
 if ($Config.Fonts.Count -gt 0) {

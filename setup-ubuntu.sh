@@ -131,8 +131,14 @@ MIGRATE_LEGACY_NODE="${MIGRATE_LEGACY_NODE:-ask}"      # ask | yes | no — move
 # Windows desktop app is the one to use: select this distro under Settings →
 # Sharing & access and the app runs and updates its own server here (ADR 0016).
 # The CLI would only compete with it for ~/.t3, so WSL gets just the agent CLIs.
+# OpenCode (opencode.ai) is a provider-agnostic agent CLI, from its own installer
+# (ensure_opencode): a native binary in ~/.opencode/bin plus a ~/.local/bin shim.
+# Not the npm package — that is a wrapper whose postinstall picks the binary, and
+# npm skips postinstall scripts it has not been told to allow. `update-ubuntu.sh`
+# reruns the installer when a newer release is out.
 INSTALL_CLAUDE_CODE="${INSTALL_CLAUDE_CODE:-true}"   # `claude` — native install, self-updating
 INSTALL_CODEX="${INSTALL_CODEX:-true}"               # `codex`  — @openai/codex
+INSTALL_OPENCODE="${INSTALL_OPENCODE:-true}"         # `opencode` — opencode.ai native binary
 INSTALL_T3_CODE="${INSTALL_T3_CODE:-auto}"           # `t3`     — T3 Code CLI/server (t3.codes) — auto: on native only
 MIGRATE_WSL_T3_CODE="${MIGRATE_WSL_T3_CODE:-ask}"    # ask | yes | no — on WSL, `t3 uninstall` a CLI install left by
                                                      # an earlier setup (threads in ~/.t3/userdata are kept)
@@ -930,6 +936,35 @@ ensure_claude_code() {
   echo "✓ Claude Code installed — run 'claude' to sign in"
 }
 
+# OpenCode (opencode.ai), an open-source agent CLI that works with any model
+# provider (Anthropic, OpenAI, Copilot, local models). Its installer downloads the
+# native binary from the npm registry into ~/.opencode/bin; --no-modify-path stops
+# it appending a PATH line to the rc files, which the generated shell config owns,
+# so a ~/.local/bin shim puts it on PATH instead — the same trade ensure_aspire
+# makes. No Node needed.
+ensure_opencode() {
+  local bin_dir="$HOME/.opencode/bin"
+  if ensure_command opencode; then
+    echo "✓ OpenCode already installed ($(opencode --version 2>/dev/null | head -1))"
+  elif [[ -x "$bin_dir/opencode" ]]; then
+    echo "✓ OpenCode already installed ($("$bin_dir/opencode" --version 2>/dev/null | head -1)), not yet on PATH"
+  else
+    echo "→ Installing OpenCode (opencode.ai installer)"
+    curl -fsSL https://opencode.ai/v2/install | bash -s -- --no-modify-path
+    echo "✓ OpenCode installed ($("$bin_dir/opencode" --version 2>/dev/null | head -1)) — run 'opencode', then /connect to sign in"
+  fi
+
+  if [[ -x "$bin_dir/opencode" ]]; then
+    if [[ -L "$HOME/.local/bin/opencode" ]]; then
+      echo "✓ opencode shim already exists"
+    else
+      echo "→ Creating opencode shim at ~/.local/bin/opencode"
+      mkdir -p "$HOME/.local/bin"
+      ln -sf "$bin_dir/opencode" "$HOME/.local/bin/opencode"
+    fi
+  fi
+}
+
 # T3 Code (t3.codes), a browser/desktop GUI that drives Claude Code, Codex and
 # other agent CLIs. From its own installer: a checksummed, self-contained release
 # (no Node) unpacked into ~/.t3/runtime/versions/<version>, plus a small launcher
@@ -1296,7 +1331,7 @@ render_devbox_rc() {
 # ~/.${shell}rc — lines above the loader run before this file, lines below it run
 # after it and win. The section order below is load-bearing; each says why.
 
-# ~/.local/bin holds starship, zoxide, claude and the fd/bat/aspire shims.
+# ~/.local/bin holds starship, zoxide, claude and the fd/bat/aspire/opencode shims.
 case ":\$PATH:" in *":\$HOME/.local/bin:"*) ;; *) export PATH="\$HOME/.local/bin:\$PATH" ;; esac
 HEADER
 
@@ -2210,6 +2245,7 @@ TOTAL_STEPS=7  # apt update, base packages, zsh, fd shim, code dir, shell config
 [[ "$INSTALL_ZSH_PLUGINS" == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
 [[ "$INSTALL_NODE"       == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
 [[ "$INSTALL_CLAUDE_CODE" == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
+[[ "$INSTALL_OPENCODE"    == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
 { [[ "$INSTALL_T3_CODE" == "true" ]] || on_wsl; } && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
 [[ "$INSTALL_DOTNET"     == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
 [[ "$INSTALL_ASPIRE"     == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
@@ -2433,6 +2469,11 @@ fi
 if [[ "$INSTALL_CLAUDE_CODE" == "true" ]]; then
   log "Installing Claude Code"
   ensure_claude_code
+fi
+
+if [[ "$INSTALL_OPENCODE" == "true" ]]; then
+  log "Installing OpenCode"
+  ensure_opencode
 fi
 
 if [[ "$INSTALL_T3_CODE" == "true" ]]; then
