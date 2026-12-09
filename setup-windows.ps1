@@ -1186,6 +1186,10 @@ function Ensure-AzureCliSettings {
 function Ensure-VSCodeExtensions {
   param([string[]]$Extensions)
 
+  # VS Code may have been installed earlier in this run; its `code` shim is on the
+  # PATH that installer wrote, not on this session's copy.
+  $env:Path = [System.Environment]::GetEnvironmentVariable("Path", "Machine") + ";" +
+              [System.Environment]::GetEnvironmentVariable("Path", "User")
   if (-not (Test-Command "code")) {
     Write-Warning "VS Code 'code' command not found in PATH. Launch VS Code once and enable 'Shell Command: Install 'code' command', or rerun later."
     return
@@ -1263,7 +1267,9 @@ function Ensure-RancherDesktopConfig {
     # rdctl reports progress on stderr, which 5.1 turns into a terminating error
     # under "Stop"; failures are caught through $LASTEXITCODE below instead.
     $ErrorActionPreference = "Continue"
-    $rdctl = (Get-Command rdctl -ErrorAction SilentlyContinue).Source
+    # Not (Get-Command ...).Source: StrictMode throws on the property of a $null.
+    $rdctlCmd = Get-Command rdctl -ErrorAction SilentlyContinue
+    $rdctl = if ($rdctlCmd) { $rdctlCmd.Source } else { $null }
     if (-not $rdctl) { $rdctl = Join-Path $env:ProgramFiles "Rancher Desktop\resources\resources\win32\bin\rdctl.exe" }
     if (-not (Test-Path $rdctl)) {
       Write-Warning "Rancher Desktop is running and rdctl was not found. Close Rancher Desktop and rerun to apply its settings."
@@ -1688,8 +1694,7 @@ function Ensure-GitIdentity {
   $name = $GitConfig.UserName
   if (-not $name) { $name = git config --global --get user.name }
   if (-not $name) {
-    $name = (Get-ItemProperty -Path "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Authentication\LogonUI" `
-      -Name LastLoggedOnDisplayName -ErrorAction SilentlyContinue).LastLoggedOnDisplayName
+    $name = Get-RegistryValue "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Authentication\LogonUI" "LastLoggedOnDisplayName"
     if ($name) { Write-Host "→ Detected Git name from Windows logon display name: $name" -ForegroundColor Cyan }
   }
   if (-not $name -and $email) {
@@ -1953,6 +1958,10 @@ if (-not $Config.WslConfig.processors) { $Config.WslConfig.processors = $alloc.C
 if ($null -eq $Config.WslConfig.swap -and $null -ne $alloc.Swap) { $Config.WslConfig.swap = $alloc.Swap }
 
 Show-Progress "Installing apps"
+# Before any installs: Ensure-Node's `npm install -g` would otherwise fill an npm
+# cache on C:, and the first pass on a fresh machine exits for the WSL reboot
+# before it reaches the system settings at the end.
+if ($Config.DevDrivePackageCaches.Configure) { Ensure-DevDrivePackageCaches -Spec $Config.DevDrivePackageCaches }
 if ($Config.InstallWezTerm)         { Install-WingetPackage -Id "wez.wezterm" }
 if ($Config.InstallPowerShell7)     { Install-WingetPackage -Id "Microsoft.PowerShell" }
 if ($Config.InstallVSCode)          { Install-WingetPackage -Id "Microsoft.VisualStudioCode" }
@@ -2054,7 +2063,6 @@ if ($Config.EnableLongPaths)        { Enable-LongPaths }
 if ($Config.EnableOpenSSHAgent)     { Enable-OpenSSHAgent }
 if ($Config.ExcludeWslFromDefender) { Add-WslDefenderExclusion }
 if ($Config.SudoMode)               { Ensure-Sudo -Mode $Config.SudoMode }
-if ($Config.DevDrivePackageCaches.Configure) { Ensure-DevDrivePackageCaches -Spec $Config.DevDrivePackageCaches }
 
 $exitCode = Complete-FailedInstallsReport
 if ($exitCode -ne 0) { exit $exitCode }

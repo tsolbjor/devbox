@@ -166,6 +166,8 @@ Those two choices cause most of the findings below.
   Setup also ends without `exit 0`, so a stale `$LASTEXITCODE` can leak.
 - [ ] `wsl --install -d … | Out-Null` (`:537`) may hide the UNIX-username prompt; use
   `--no-launch`. `Test-Command wsl` is always true on Windows 11 (inbox stub).
+  *Raised to medium on 2026-12-09:* this is on every fresh machine's first run, where a
+  hidden prompt looks like a hang.
 - [x] The Defender exclusion covers only `CanonicalGroupLimited*\LocalState`; newer
   distros live under `%LOCALAPPDATA%\wsl\{guid}` (unverified). Confirmed and done
   2026-11-16: the targets now come from each distro's `BasePath` under HKCU `Lxss`.
@@ -189,6 +191,47 @@ Those two choices cause most of the findings below.
 - [ ] BitLocker: on an Intune-managed PC the VHDX-backed `D:` is an unencrypted fixed
   data volume, and may fail a policy that requires encrypting fixed drives
   (unverified; check with IT).
+
+### Follow-up review 2026-12-09
+
+A second pass over `bootstrap-windows.ps1`, `setup-windows.ps1` and `setup-ubuntu.sh`,
+looking for what the list above does not already have.
+
+- [x] **F1. Two more StrictMode null-property reads in setup-windows.ps1** that
+  `2cc2bf0` missed: `(Get-Command rdctl -ErrorAction SilentlyContinue).Source` (crashed
+  when Rancher Desktop ran and `rdctl` was not on PATH, instead of taking the fallback
+  path) and the `LastLoggedOnDisplayName` read in `Ensure-GitIdentity`. Both throw under
+  `Set-StrictMode -Version Latest` on 5.1 and 7 (tested). Done 2026-12-09.
+- [x] **F2. An interrupted Ubuntu setup left zsh with no config.** zsh became the
+  default shell at the start, but the generated config was written near the end, so a
+  failed step in between (`set -e`) left a bare zsh. Done 2026-12-09: written right after
+  the zsh step as well, and checked again at the end.
+- [x] **F3. The Dev Drive cache move ran last on Windows.** `Ensure-Node`'s
+  `npm install -g` had already filled a cache on C:, and the WSL reboot pass exited
+  before reaching it. Done 2026-12-09: it runs before the app installs.
+- [x] **F4. VS Code extensions relied on `Ensure-Mise` refreshing PATH.** With
+  `InstallMise = $false` a fresh machine skipped them. Done 2026-12-09:
+  `Ensure-VSCodeExtensions` refreshes PATH itself.
+- [ ] **F5. Commit signing likely breaks inside dev containers** (unverified).
+  `ensure_git_signing` sets `commit.gpgsign=true` and `user.signingkey` to a key file;
+  VS Code copies `.gitconfig` into the container but not the key, and there is no WSL
+  ssh-agent to forward (B6). Setup's own last step recommends "Reopen in Container".
+  Decide together with B6: an agent (signing through the forwarded agent works), or
+  signing off by default.
+- [ ] **F6. A `D:` that is not a Dev Drive is accepted silently.** Bootstrap skips
+  creation if anything is at `D:` (B11), and `Ensure-DevDrivePackageCaches` only tests
+  that `D:\` exists, so caches can land on a card reader or an NTFS data disk. Check
+  `(Get-Volume D).FileSystemType` in both.
+- [ ] **F7. Slow first runs.** `setup-ubuntu.sh` runs one `apt-get install` per base
+  package (17 calls); install the missing ones in one call. `Install-WingetPackage` runs
+  one `winget list` per package (~40); one listing up front would do.
+- [ ] **F8. Claude Code parity.** On Windows a `claude` from the npm prefix counts as
+  installed; `ensure_claude_code` removes that copy on Ubuntu.
+- [ ] **F9. `swap=0` at ≥ 16 GB for WSL.** A large .NET build plus Rancher Desktop then
+  gets OOM-killed instead of slowing down. Reconsider with W1.
+- [ ] **F10. A bar for new tools.** Recent work mostly adds tools (T3 Code, OpenCode,
+  1Password, mise), each with an install, update and audit path on both platforms. Agree
+  on what a tool must clear before it goes in, or run the A1 mise trial first.
 
 ## 3. Tool selection
 

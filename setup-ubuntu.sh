@@ -2289,6 +2289,12 @@ if is_pkg_installed zsh; then
     fi
   fi
 fi
+# Written now as well as at the end: zsh is the default shell from here on, and a
+# step that fails below (a GitHub lookup, a vendor installer) would otherwise leave
+# it with no config at all. Safe this early because the file probes nothing — each
+# section is skipped at shell start until its tool is installed. The final pass
+# picks up anything an installer adds to the rc files in between.
+ensure_devbox_shell_config
 
 log "Setting up fd shim"
 # fd package is called fd-find on Ubuntu; provide `fd` alias symlink idempotently
@@ -2515,7 +2521,7 @@ if [[ "$DOCKER_CHECK" == "true" ]]; then
   docker_check
 fi
 
-log "Writing shell config (~/.config/devbox) and its loader in the rc files"
+log "Checking shell config (~/.config/devbox) and its loader in the rc files"
 ensure_devbox_shell_config
 
 if [[ "$ENSURE_SSH_KEY" == "true" ]]; then
