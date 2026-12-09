@@ -209,8 +209,10 @@ Code, WezTerm, pwsh 7, VS Code, PowerToys, `dotnet-install.sh`.
   own `.envrc`), so mise is installed and hooked in. Moving tools onto it is still open.
 - [ ] **pipx → uv.** `uv tool install` does the same job, and uv is already installed,
   currently through pipx.
-- [ ] **Rancher Desktop Kubernetes: off by default.** k3s holds memory all day. Turn it
+- [x] **Rancher Desktop Kubernetes: off by default.** k3s holds memory all day. Turn it
   on when needed, or use kind or k3d per project.
+  Done 2026-12-09: off on a fresh install, left alone on existing machines
+  ([ADR 0018](../adr/0018-rancher-desktop-kubernetes-off-by-default.md)).
 
 **Rethink:**
 - [ ] **oh-my-zsh** ([ADR 0007](../adr/0007-starship-prompt-omz-framework-only.md)). It

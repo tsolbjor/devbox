@@ -35,3 +35,4 @@ Work that is planned but not yet decided or built belongs in [../plans/](../plan
 | [0015](0015-cleanup-scripts-ask-per-item.md) | Cleanup scripts clear only what tools rebuild, and ask before each item | Accepted | 2026-12-02 |
 | [0016](0016-t3-code-desktop-app-with-wsl-backend.md) | T3 Code is the Windows desktop app, with its own server in WSL | Accepted | 2026-12-04 |
 | [0017](0017-opencode-native-binary.md) | OpenCode is installed as its native binary, not the npm package | Accepted | 2026-12-07 |
+| [0018](0018-rancher-desktop-kubernetes-off-by-default.md) | Rancher Desktop starts with Kubernetes off; after that the user decides | Accepted | 2026-12-09 |

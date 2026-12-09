@@ -1,7 +1,7 @@
 # 0013. Rancher Desktop (moby) is the container engine on Windows and WSL
 
 - **Date:** 2026-02-28
-- **Status:** Accepted
+- **Status:** Accepted; the Kubernetes default is superseded by [0018](0018-rancher-desktop-kubernetes-off-by-default.md)
 
 > Recorded retroactively. The original rationale was not written down. The context
 > below is reconstructed and should be confirmed or corrected.

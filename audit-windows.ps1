@@ -868,6 +868,40 @@ if ($Config.CheckConfigFiles) {
       }
     }
   }
+
+  # Rancher Desktop: the defaults profile setup writes for a first start, and
+  # Kubernetes' current state — drift only when setup enforces it.
+  $rd = $setup.RancherDesktopConfig
+  if ($rd -and $rd.Configure -and $setup.InstallRancherDesktop) {
+    $root = "HKCU:\Software\Policies\Rancher Desktop\Defaults"
+    $profWant = @{ "containerEngine\name" = $rd.containerEngine }
+    if ($null -ne $rd.kubernetesDefault) { $profWant["kubernetes\enabled"] = [int][bool]$rd.kubernetesDefault }
+    foreach ($k in $profWant.Keys) {
+      $key, $name = $k -split '\\'
+      $cur = (Get-ItemProperty -Path "$root\$key" -Name $name -ErrorAction SilentlyContinue).$name
+      if ("$cur" -ne "$($profWant[$k])") {
+        Report-Drift "Rancher Desktop defaults profile $key.$name = '$cur' (expected '$($profWant[$k])') — a first start or factory reset would not get setup's defaults." @("fix: .\setup-windows.ps1")
+      }
+    }
+    $rdSettings = @(
+      (Join-Path $env:LOCALAPPDATA "rancher-desktop\settings.json"),
+      (Join-Path $env:APPDATA "rancher-desktop\settings.json")
+    ) | Where-Object { Test-Path $_ } | Select-Object -First 1
+    if ($rdSettings) {
+      $k8s = $null
+      try { $k8s = (Get-Content $rdSettings -Raw | ConvertFrom-Json).kubernetes.enabled } catch { }
+      if ($null -ne $rd.kubernetesEnabled -and $k8s -ne $rd.kubernetesEnabled) {
+        Report-Drift "Rancher Desktop Kubernetes enabled = '$k8s' (setup enforces '$($rd.kubernetesEnabled)')." @(
+          "fix:  .\setup-windows.ps1",
+          "keep: set `$Config.RancherDesktopConfig.kubernetesEnabled = `$null in setup-windows.ps1"
+        )
+      } elseif ($k8s) {
+        Report-Info "Rancher Desktop Kubernetes is on (k3s holds memory while Rancher Desktop runs; off: rdctl set --kubernetes.enabled=false)."
+      } else {
+        Report-Info "Rancher Desktop Kubernetes is off (on: rdctl set --kubernetes.enabled=true)."
+      }
+    }
+  }
 }
 
 # ---------- Startup & services ----------

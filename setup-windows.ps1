@@ -188,7 +188,14 @@ $Config = @{
   RancherDesktopConfig = @{
     Configure         = $true
     containerEngine   = "moby"  # "moby" for Docker-compatible CLI
-    kubernetesEnabled = $true
+    # Kubernetes on a first start only: written as Rancher Desktop's "defaults"
+    # deployment profile (HKCU\Software\Policies\Rancher Desktop\Defaults), which
+    # it reads only while it has no settings.json yet (first run, factory reset).
+    # k3s holds memory all day; turn it on when a project needs a local cluster.
+    kubernetesDefault = $false
+    # $null = yours to toggle (Preferences → Kubernetes, or rdctl set
+    # --kubernetes.enabled=true); $true / $false = enforced on every run.
+    kubernetesEnabled = $null
   }
 
   # Windows system settings
@@ -1186,8 +1193,48 @@ function Ensure-VSCodeExtensions {
   }
 }
 
+# Rancher Desktop's "defaults" deployment profile: the settings it starts from
+# when it has no settings.json (first run, factory reset), and ignores afterwards,
+# so it sets a fresh install's defaults without overriding a later choice.
+# Only the values setup manages are written; others under the key are kept. An
+# admin-context (HKLM) profile makes Rancher Desktop ignore this one entirely.
+function Ensure-RancherDesktopDefaults {
+  param($RdConfig)
+
+  $root = "HKCU:\Software\Policies\Rancher Desktop\Defaults"
+  $want = @(
+    # Profile format version (Rancher Desktop 1.12+); one already set is kept.
+    @{ Label = "version";              Key = $root;                   Name = "version"; Type = "DWord";  Value = 0x12; OnlyIfMissing = $true }
+    @{ Label = "containerEngine.name"; Key = "$root\containerEngine"; Name = "name";    Type = "String"; Value = $RdConfig.containerEngine }
+  )
+  if ($null -ne $RdConfig.kubernetesDefault) {
+    $want += @{ Label = "kubernetes.enabled"; Key = "$root\kubernetes"; Name = "enabled"; Type = "DWord"; Value = [int][bool]$RdConfig.kubernetesDefault }
+  }
+
+  $changed = @()
+  foreach ($w in $want) {
+    $cur = (Get-ItemProperty -Path $w.Key -Name $w.Name -ErrorAction SilentlyContinue).$($w.Name)
+    if ($null -ne $cur -and ($w.OnlyIfMissing -or "$cur" -eq "$($w.Value)")) { continue }
+    if (-not (Test-Path $w.Key)) { New-Item -Path $w.Key -Force | Out-Null }
+    New-ItemProperty -Path $w.Key -Name $w.Name -PropertyType $w.Type -Value $w.Value -Force | Out-Null
+    $changed += "$($w.Label)=$($w.Value)"
+  }
+  if ($changed) {
+    Write-Host "→ Wrote Rancher Desktop defaults profile ($($changed -join ', '))." -ForegroundColor Cyan
+  } else {
+    Write-Host "✓ Rancher Desktop defaults profile already set (used on a first start only)." -ForegroundColor Green
+  }
+  $hklm = "HKLM:\Software\Policies\Rancher Desktop"
+  if ((Test-Path "$hklm\Defaults") -or (Test-Path "$hklm\Locked")) {
+    Write-Warning "An admin Rancher Desktop deployment profile exists under $hklm; it overrides this user profile."
+  }
+}
+
 function Ensure-RancherDesktopConfig {
   param($RdConfig)
+
+  # Before the settings.json check: the profile matters most before the first start.
+  Ensure-RancherDesktopDefaults -RdConfig $RdConfig
 
   # Current releases keep settings.json under %LOCALAPPDATA%; older ones used %APPDATA%.
   $settingsPath = @(
@@ -1221,7 +1268,7 @@ function Ensure-RancherDesktopConfig {
     $live = $live | ConvertFrom-Json
     $rdArgs = @()
     if ($live.containerEngine.name -ne $RdConfig.containerEngine) { $rdArgs += "--container-engine.name=$($RdConfig.containerEngine)" }
-    if ($live.kubernetes.enabled -ne $RdConfig.kubernetesEnabled) { $rdArgs += "--kubernetes.enabled=$("$($RdConfig.kubernetesEnabled)".ToLower())" }
+    if ($null -ne $RdConfig.kubernetesEnabled -and $live.kubernetes.enabled -ne $RdConfig.kubernetesEnabled) { $rdArgs += "--kubernetes.enabled=$("$($RdConfig.kubernetesEnabled)".ToLower())" }
     if (-not $rdArgs) {
       Write-Host "✓ Rancher Desktop settings already match desired configuration." -ForegroundColor Green
       return
@@ -1245,13 +1292,15 @@ function Ensure-RancherDesktopConfig {
     $changed = $true
   }
 
-  # Kubernetes
-  if ($null -eq $settings.kubernetes) {
-    $settings | Add-Member -NotePropertyName "kubernetes" -NotePropertyValue ([PSCustomObject]@{}) -Force
-  }
-  if ($settings.kubernetes.enabled -ne $RdConfig.kubernetesEnabled) {
-    $settings.kubernetes.enabled = $RdConfig.kubernetesEnabled
-    $changed = $true
+  # Kubernetes, only when enforced ($null leaves it to you)
+  if ($null -ne $RdConfig.kubernetesEnabled) {
+    if ($null -eq $settings.kubernetes) {
+      $settings | Add-Member -NotePropertyName "kubernetes" -NotePropertyValue ([PSCustomObject]@{}) -Force
+    }
+    if ($settings.kubernetes.enabled -ne $RdConfig.kubernetesEnabled) {
+      $settings.kubernetes.enabled = $RdConfig.kubernetesEnabled
+      $changed = $true
+    }
   }
 
   if ($changed) {
