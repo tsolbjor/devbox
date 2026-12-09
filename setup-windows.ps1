@@ -294,6 +294,15 @@ function Test-Command($Name) {
   return [bool](Get-Command $Name -ErrorAction SilentlyContinue)
 }
 
+# A registry value, or $null when the key or the value is missing. Not
+# (Get-ItemProperty ... -ErrorAction SilentlyContinue).Name: that returns $null
+# for a missing value, and StrictMode Latest throws on the property access.
+function Get-RegistryValue($Path, $Name) {
+  $key = Get-Item -LiteralPath $Path -ErrorAction SilentlyContinue
+  if (-not $key) { return $null }
+  return $key.GetValue($Name)
+}
+
 function Ensure-Winget {
   if (-not (Test-Command "winget")) {
     throw "winget is not available. Install 'App Installer' from Microsoft Store (or ensure winget is present), then rerun."
@@ -1213,7 +1222,7 @@ function Ensure-RancherDesktopDefaults {
 
   $changed = @()
   foreach ($w in $want) {
-    $cur = (Get-ItemProperty -Path $w.Key -Name $w.Name -ErrorAction SilentlyContinue).$($w.Name)
+    $cur = Get-RegistryValue $w.Key $w.Name
     if ($null -ne $cur -and ($w.OnlyIfMissing -or "$cur" -eq "$($w.Value)")) { continue }
     if (-not (Test-Path $w.Key)) { New-Item -Path $w.Key -Force | Out-Null }
     New-ItemProperty -Path $w.Key -Name $w.Name -PropertyType $w.Type -Value $w.Value -Force | Out-Null
@@ -1803,7 +1812,7 @@ function Ensure-DevDrivePackageCaches {
 
 function Enable-LongPaths {
   $key = "HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem"
-  $current = (Get-ItemProperty -Path $key -Name "LongPathsEnabled" -ErrorAction SilentlyContinue).LongPathsEnabled
+  $current = Get-RegistryValue $key "LongPathsEnabled"
   if ($current -eq 1) {
     Write-Host "✓ Long path support already enabled." -ForegroundColor Green
     return
@@ -1841,14 +1850,14 @@ function Ensure-Sudo {
   }
   $key = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Sudo"
   $modes = @{ 1 = "forceNewWindow"; 2 = "disableInput"; 3 = "normal" }
-  $current = [int](Get-ItemProperty -Path $key -Name "Enabled" -ErrorAction SilentlyContinue).Enabled
+  $current = [int](Get-RegistryValue $key "Enabled")
   if ($current -gt 0) {
     Write-Host "✓ sudo already enabled ($($modes[$current]))." -ForegroundColor Green
     return
   }
   Write-Host "→ Enabling sudo ($Mode)." -ForegroundColor Cyan
   & $sudoExe config --enable $Mode | Out-Null
-  $current = [int](Get-ItemProperty -Path $key -Name "Enabled" -ErrorAction SilentlyContinue).Enabled
+  $current = [int](Get-RegistryValue $key "Enabled")
   if ($current -gt 0) {
     Write-Host "✓ sudo enabled ($($modes[$current]))." -ForegroundColor Green
   } else {

@@ -158,6 +158,14 @@ function Get-ExpectedNpmGlobals {
 
 function Test-Command($Name) { return [bool](Get-Command $Name -ErrorAction SilentlyContinue) }
 
+# A registry value, or $null when the key or the value is missing (StrictMode
+# Latest throws on (Get-ItemProperty ... -ErrorAction SilentlyContinue).Name).
+function Get-RegistryValue($Path, $Name) {
+  $key = Get-Item -LiteralPath $Path -ErrorAction SilentlyContinue
+  if (-not $key) { return $null }
+  return $key.GetValue($Name)
+}
+
 # --- ignore list ---------------------------------------------------------------
 
 # Is this name silenced, either by an exact entry or by one of the regex patterns?
@@ -707,7 +715,8 @@ if ($Config.CheckConfigFiles) {
     if ($wt.FontDownloadUrl) {
       $fontNames = @("HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts",
                      "HKCU:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts") | ForEach-Object {
-        (Get-ItemProperty $_ -ErrorAction SilentlyContinue).PSObject.Properties.Name
+        $fontKey = Get-Item -LiteralPath $_ -ErrorAction SilentlyContinue
+        if ($fontKey) { $fontKey.GetValueNames() }
       }
       $faces = @($wt.FontFace) + @($wt.FontFaceCandidates) | Where-Object { $_ } | Select-Object -Unique
       $found = $faces | Where-Object { $face = $_; $fontNames | Where-Object { $_ -like "$face *" } } | Select-Object -First 1
@@ -878,7 +887,7 @@ if ($Config.CheckConfigFiles) {
     if ($null -ne $rd.kubernetesDefault) { $profWant["kubernetes\enabled"] = [int][bool]$rd.kubernetesDefault }
     foreach ($k in $profWant.Keys) {
       $key, $name = $k -split '\\'
-      $cur = (Get-ItemProperty -Path "$root\$key" -Name $name -ErrorAction SilentlyContinue).$name
+      $cur = Get-RegistryValue "$root\$key" $name
       if ("$cur" -ne "$($profWant[$k])") {
         Report-Drift "Rancher Desktop defaults profile $key.$name = '$cur' (expected '$($profWant[$k])') — a first start or factory reset would not get setup's defaults." @("fix: .\setup-windows.ps1")
       }
@@ -941,7 +950,7 @@ if ($Config.CheckStartup) {
   # Windows sudo — setup enables it when off (any mode counts; setup keeps the user's).
   if ($setup.ContainsKey("SudoMode") -and $setup.SudoMode -and (Test-Path (Join-Path $env:SystemRoot "System32\sudo.exe"))) {
     $sudoModes = @{ 1 = "forceNewWindow"; 2 = "disableInput"; 3 = "normal" }
-    $sudoState = [int](Get-ItemProperty -Path "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Sudo" -Name "Enabled" -ErrorAction SilentlyContinue).Enabled
+    $sudoState = [int](Get-RegistryValue "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Sudo" "Enabled")
     if ($sudoState -gt 0) {
       Report-Ok "sudo enabled ($($sudoModes[$sudoState]))."
     } else {

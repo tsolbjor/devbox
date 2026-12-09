@@ -68,6 +68,15 @@ function Test-Command($Name) {
   return [bool](Get-Command $Name -ErrorAction SilentlyContinue)
 }
 
+# A registry value, or $null when the key or the value is missing. Not
+# (Get-ItemProperty ... -ErrorAction SilentlyContinue).Name: that returns $null
+# for a missing value, and StrictMode Latest throws on the property access.
+function Get-RegistryValue($Path, $Name) {
+  $key = Get-Item -LiteralPath $Path -ErrorAction SilentlyContinue
+  if (-not $key) { return $null }
+  return $key.GetValue($Name)
+}
+
 # Pull the freshly-updated machine + user PATH into this session so a just-installed
 # tool (e.g. git) resolves without opening a new terminal.
 function Update-SessionPath {
@@ -108,14 +117,14 @@ function Ensure-Sudo {
     return
   }
   $key = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Sudo"
-  $current = [int](Get-ItemProperty -Path $key -Name "Enabled" -ErrorAction SilentlyContinue).Enabled
+  $current = [int](Get-RegistryValue $key "Enabled")
   if ($current -gt 0) {
     Write-Host "$OK sudo already enabled" -ForegroundColor Green
     return
   }
   Write-Host "$GO Enabling sudo ($Mode)" -ForegroundColor Cyan
   & $sudoExe config --enable $Mode | Out-Null
-  $current = [int](Get-ItemProperty -Path $key -Name "Enabled" -ErrorAction SilentlyContinue).Enabled
+  $current = [int](Get-RegistryValue $key "Enabled")
   if ($current -gt 0) {
     Write-Host "$OK sudo enabled" -ForegroundColor Green
   } else {
