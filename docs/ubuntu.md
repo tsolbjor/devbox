@@ -138,6 +138,18 @@ binary, so call `op.exe` there when it needs the app.
 On native Ubuntu, setup also installs the 1Password desktop app, and the same
 setting there lets the apt `op` unlock through it.
 
+## Sign-in pages open in Edge on WSL
+
+`az login`, `gh auth login` and anything else that opens a browser ask `$BROWSER`
+first. Without it, on WSL they find the Linux `xdg-open`/Firefox that WSLg makes
+usable, so the sign-in page opens in a Linux window, or nowhere, instead of on
+Windows. That's where your work account and its Entra sign-in live. The generated
+shell config therefore points `BROWSER` at `~/.config/devbox/browser`, a small
+launcher that opens the URL (or a local file) in Microsoft Edge on Windows. It
+only does this on WSL, and leaves a `BROWSER` you exported earlier alone (VS Code's
+terminal sets its own). `BROWSER_USE_WINDOWS_EDGE=false` turns it off and removes
+the launcher.
+
 ## T3 Code on WSL
 
 On WSL, T3 Code is the Windows desktop app that `setup-windows.ps1` installs,

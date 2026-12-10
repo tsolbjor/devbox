@@ -176,6 +176,23 @@ if [[ "$CHECK_CONFIG" == "true" ]]; then
   # The generated zshrc loads oh-my-zsh itself; a second source line loads it twice.
   omz_source_re='^[[:space:]]*(source|\.)[[:space:]]+"?(\$ZSH|\$\{ZSH\})"?/oh-my-zsh\.sh'
 
+  # The $BROWSER launcher the generated rc points at on WSL — generated the same way.
+  launcher="$HOME/.config/devbox/browser"
+  launcher_expected="$(bash "$SETUP" --render-browser 2>/dev/null)"
+  if [[ -z "$launcher_expected" ]]; then
+    if [[ -e "$launcher" ]]; then
+      report_drift "~/.config/devbox/browser exists, but BROWSER_USE_WINDOWS_EDGE=false." \
+        "fix: bash setup-ubuntu.sh (removes it)"
+    fi
+  elif [[ ! -x "$launcher" ]]; then
+    report_drift "~/.config/devbox/browser missing or not executable (the $BROWSER launcher for Edge on WSL)." \
+      "fix: bash setup-ubuntu.sh"
+  elif [[ "$(cat "$launcher")" != "$launcher_expected" ]]; then
+    report_drift "~/.config/devbox/browser differs from what setup-ubuntu.sh generates." \
+      "see:  diff <(bash setup-ubuntu.sh --render-browser) ~/.config/devbox/browser" \
+      "fix:  bash setup-ubuntu.sh"
+  fi
+
   for shell in bash zsh; do
     rc="$HOME/.${shell}rc"; gen="$HOME/.config/devbox/${shell}rc"
     if [[ "$shell" == "zsh" ]] && ! command -v zsh >/dev/null 2>&1; then continue; fi
