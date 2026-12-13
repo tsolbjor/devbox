@@ -148,42 +148,60 @@ function Update-WingetAll {
   Write-Host "→ Running winget upgrade --all" -ForegroundColor Cyan
   $out = Invoke-NativeCaptured { winget upgrade --all --accept-package-agreements --accept-source-agreements }
   $exit = $LASTEXITCODE
-  # winget will not upgrade a per-user install from an elevated session, and this
-  # script must run elevated. It says so after the package's "(n/m) Found <name>
-  # [<id>]" line; pair the two so the warning can name what to rerun.
-  $userScope = @()
-  $id = $null
-  foreach ($line in $out) {
-    if ($line -match '^\(\d+/\d+\) Found .* \[(?<id>[^\]]+)\]') { $id = $Matches.id }
-    elseif ($id -and $line -match 'installed for user scope cannot be') { $userScope += $id; $id = $null }
-  }
-  if ($userScope) {
-    # Upgrade them where they are installed, as the same user without elevation,
-    # rather than moving them to machine scope: a second, machine-wide copy would
-    # leave the per-user one on PATH behind it, still stale.
-    $left = @()
-    foreach ($u in $userScope) {
-      Write-Host "→ Upgrading per-user install $u without elevation" -ForegroundColor Cyan
-      $code = Invoke-Unelevated "winget upgrade --id $u -e --silent --disable-interactivity --accept-package-agreements --accept-source-agreements"
-      if ($code -eq 0 -or $code -eq $script:WingetNoUpgrade) {
-        Write-Host "✓ $u up to date" -ForegroundColor Green
-      } else {
-        if ($null -ne $code) { Write-Host ("⚠ {0}: winget exit 0x{1:X8}" -f $u, $code) -ForegroundColor Yellow }
-        $left += $u
-      }
-    }
-    if ($left) {
-      Write-Host "⚠ $($left.Count) per-user install(s) could not be upgraded without elevation." -ForegroundColor Yellow
-      Write-Host "  From a terminal that is not elevated, run:" -ForegroundColor Yellow
-      foreach ($u in $left) { Write-Host "    winget upgrade --id $u -e" -ForegroundColor Yellow }
-    } else {
-      Write-Host "✓ winget upgrade complete" -ForegroundColor Green
-    }
-  } elseif ($exit -ne 0 -and $exit -ne $script:WingetNoUpgrade) {
-    throw ("winget upgrade --all failed (exit 0x{0:X8})" -f $exit)
-  } else {
+  if ($exit -eq 0 -or $exit -eq $script:WingetNoUpgrade) {
     Write-Host "✓ winget upgrade complete" -ForegroundColor Green
+    return
   }
+  # Something failed. winget will not upgrade a per-user install from an elevated
+  # session, and this script must run elevated — but its error text for that
+  # varies by version and is localized, so it decides nothing here. Every package
+  # the run tried ("(n/m) Found <name> [<id>]", the brackets survive translation)
+  # that still has an upgrade pending is retried without elevation. A machine-wide
+  # one that failed for another reason simply fails again; --disable-interactivity
+  # keeps it from waiting on a prompt.
+  $tried = @($out | ForEach-Object {
+    if ($_ -match '^\(\d+/\d+\) .*\[(?<id>[^\]]+)\]') { $Matches.id }
+  } | Select-Object -Unique)
+  $failed = @($tried | Where-Object { Test-WingetUpgradePending $_ })
+  if (-not $failed) {
+    if ($tried) {
+      Write-Host "✓ winget upgrade complete" -ForegroundColor Green
+      return
+    }
+    throw ("winget upgrade --all failed (exit 0x{0:X8})" -f $exit)
+  }
+  # Upgraded where they are installed, as the same user, rather than moved to
+  # machine scope: a second, machine-wide copy would leave a per-user one on PATH
+  # in front of it, still stale.
+  foreach ($p in $failed) {
+    Write-Host "→ Retrying $p without elevation" -ForegroundColor Cyan
+    $code = Invoke-Unelevated "winget upgrade --id $p -e --silent --disable-interactivity --accept-package-agreements --accept-source-agreements"
+    if ($null -ne $code -and $code -ne 0 -and $code -ne $script:WingetNoUpgrade) {
+      Write-Host ("  winget exit 0x{0:X8}" -f $code) -ForegroundColor Yellow
+    }
+  }
+  # The exit codes above are only a hint: what is still pending is the answer.
+  $left = @($failed | Where-Object { Test-WingetUpgradePending $_ })
+  foreach ($p in $failed) {
+    if ($left -notcontains $p) { Write-Host "✓ $p upgraded" -ForegroundColor Green }
+  }
+  if ($left) {
+    Write-Host "⚠ $($left.Count) package(s) failed to upgrade both elevated and unelevated." -ForegroundColor Yellow
+    Write-Host "  Rerun by hand to see the full error (unelevated for a per-user install):" -ForegroundColor Yellow
+    foreach ($p in $left) { Write-Host "    winget upgrade --id $p -e" -ForegroundColor Yellow }
+    throw "winget could not upgrade: $($left -join ', ')"
+  }
+  Write-Host "✓ winget upgrade complete" -ForegroundColor Green
+}
+
+# Whether winget still offers an upgrade for $Id. Read from the output, not the
+# exit code: `winget list --upgrade-available --id <id> -e` exits 0 whether or not
+# it matched (winget 1.30). The id is printed verbatim, so this is language-free.
+function Test-WingetUpgradePending {
+  param([Parameter(Mandatory=$true)][string]$Id)
+  $ErrorActionPreference = "Continue"
+  $text = (winget list --id $Id -e --upgrade-available --accept-source-agreements --disable-interactivity 2>&1) | Out-String
+  return $text -match "(?m)(^|\s)$([regex]::Escape($Id))(\s|$)"
 }
 
 $script:WingetNoUpgrade = -1978335189   # 0x8A15002B: no applicable upgrade

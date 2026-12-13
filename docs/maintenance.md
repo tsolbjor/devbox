@@ -26,10 +26,12 @@ Toggle individual steps in each script's `PARAMETERS` block (or via `--skip-*`
 flags / env vars on Ubuntu).
 
 **Per-user winget installs** (Aspire CLI, devtunnel, …) cannot be upgraded from
-an elevated session, so `update-windows.ps1` upgrades each one again as you,
-without elevation, through a one-off scheduled task it removes afterwards. If
-that cannot run (the elevated account is not the one signed in), it prints the
-`winget upgrade --id <id> -e` to run from a normal terminal.
+an elevated session. So when `winget upgrade --all` fails, `update-windows.ps1`
+retries every package that still has an upgrade pending as you, without
+elevation, through a one-off scheduled task it removes afterwards. Whatever is
+still pending after that (or when the task cannot run because the elevated
+account is not the one signed in) fails the step and is listed with the
+`winget upgrade --id <id> -e` to run by hand.
 
 One thing `update-windows.ps1` reports with `⚠` but does not do itself:
 
