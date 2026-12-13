@@ -745,6 +745,32 @@ npm_global_installed() {
   [[ -d "$NPM_GLOBAL_PREFIX/lib/node_modules/$1" ]]
 }
 
+# `npm install -g <pkg>`, shown as it runs, then the packages whose install
+# scripts npm skipped, one per line. npm runs no install script it has not been
+# told to allow (allow-scripts) and only warns, so a global whose postinstall
+# fetches its binary is left with none. Fails when npm does.
+npm_install_global_report_skipped() {
+  local out
+  # Explicit return: errexit does not reach inside the caller's $(...).
+  out="$(npm install -g "$1" 2>&1 | tee /dev/stderr)" || return 1
+  sed -nE 's/^npm warn install-scripts[[:space:]]+((@[^/[:space:]]+\/)?[^@[:space:]]+)@[^[:space:]]+ \(.*/\1/p' <<< "$out"
+}
+
+# Names the skipped packages and prints the commands rather than allowing them:
+# that is a trust decision about third-party code. $1 = skipped packages,
+# $2 = the globals that pulled them in, both space-separated.
+warn_npm_skipped_scripts() {
+  local skipped="$1" globals="$2" allowed merged
+  # `config set` replaces the list, so the hint carries what is already allowed.
+  allowed="$(npm config get allow-scripts 2>/dev/null | tr ',' '\n' || true)"
+  # shellcheck disable=SC2086 # both are word lists; splitting them is the point
+  merged="$(printf '%s\n' $allowed $skipped | awk 'NF && !seen[$0]++' | paste -sd, -)"
+  echo "  ⚠ npm skipped the install scripts of: ${skipped// /, }"
+  echo "    Globals that use them may be incomplete. To allow the scripts once and reinstall:"
+  echo "      npm install -g --allow-scripts=${skipped// /,} $globals"
+  echo "    or allow them for every global install: npm config set allow-scripts=$merged --location=user"
+}
+
 
 # Earlier Node installs fnm supersedes: apt's nodejs, NodeSource, nvm, and globals
 # in the root-owned prefix those used. Each is left alone unless you say so —
@@ -782,7 +808,8 @@ list_global_pkgs() {
 }
 
 migrate_legacy_node() {
-  local dir bin pkgs pkg rc apt_pkgs n
+  local dir bin pkgs pkg rc apt_pkgs n skipped
+  local -a skipped_all=() skipped_for=()
 
   # 1. Globals first, while their old Node still exists to have installed them:
   #    reinstall each into NPM_GLOBAL_PREFIX under fnm, then drop the old copy and
@@ -795,7 +822,13 @@ migrate_legacy_node() {
     echo "→ npm globals in the old root-owned prefix $dir: ${pkgs[*]}"
     if confirm_migrate "Reinstall them into $NPM_GLOBAL_PREFIX and remove the old copies?"; then
       for pkg in "${pkgs[@]}"; do
-        npm_global_installed "$pkg" || npm install -g "$pkg"
+        if ! npm_global_installed "$pkg"; then
+          skipped="$(npm_install_global_report_skipped "$pkg")"
+          if [[ -n "$skipped" ]]; then
+            mapfile -t -O "${#skipped_all[@]}" skipped_all <<< "$skipped"
+            skipped_for+=("$pkg")
+          fi
+        fi
         sudo find "$bin" -maxdepth 1 -type l -lname "*node_modules/$pkg/*" -delete
         sudo rm -rf "${dir:?}/$pkg"
       done
@@ -804,6 +837,9 @@ migrate_legacy_node() {
       echo "✓ globals moved to $NPM_GLOBAL_PREFIX"
     fi
   done
+  if [[ ${#skipped_all[@]} -gt 0 ]]; then
+    warn_npm_skipped_scripts "$(printf '%s\n' "${skipped_all[@]}" | awk '!seen[$0]++' | paste -sd' ' -)" "${skipped_for[*]}"
+  fi
 
   # 2. nvm: its rc lines (backed up first) and its directory. fnm's block already
   #    wins PATH, so this only buys back the shell-startup time.

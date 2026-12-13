@@ -328,7 +328,16 @@ function Update-NpmGlobals {
     Write-Host "⚠ npm skipped the install scripts of: $($skipped -join ', ')" -ForegroundColor Yellow
     Write-Host "  Globals that use them may be incomplete. To allow the scripts once and reinstall:" -ForegroundColor Yellow
     Write-Host "    npm install -g --allow-scripts=$($skipped -join ',') $($tops -join ' ')" -ForegroundColor Yellow
-    Write-Host "  or allow them for every global install: npm config set allow-scripts=$($skipped -join ',') --location=user" -ForegroundColor Yellow
+    # `config set` replaces the list, so the hint carries what is already allowed.
+    $allowed = @()
+    try {
+      $ErrorActionPreference = "Continue"
+      $allowed = @(((npm config get allow-scripts 2>$null) | Out-String) -split '[,\r\n]' |
+        ForEach-Object { $_.Trim() } | Where-Object { $_ })
+    } catch { }
+    finally { $ErrorActionPreference = "Stop" }
+    $merged = @($allowed + $skipped | Select-Object -Unique)
+    Write-Host "  or allow them for every global install: npm config set allow-scripts=$($merged -join ',') --location=user" -ForegroundColor Yellow
   } else {
     Write-Host "✓ global npm packages up to date" -ForegroundColor Green
   }

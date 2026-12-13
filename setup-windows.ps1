@@ -1514,6 +1514,28 @@ function Remove-T3CliService {
 # own, so globals would otherwise vanish on every patch update and inside any
 # project that selects another Node. %APPDATA%\npm is where the Node MSI put them,
 # so globals from an MSI-era install carry straight over.
+# npm runs no install script it has not been told to allow (allow-scripts), and
+# only warns. A global whose postinstall fetches its binary is then left with
+# none. Allowing a script is a trust decision about third-party code, so this
+# names the skipped packages and prints the commands; it changes no config.
+# Mirrors the hint in update-windows.ps1's Update-NpmGlobals.
+function Write-NpmSkippedScriptsHint {
+  param([string[]]$Skipped, [string[]]$Globals)
+  # `config set` replaces the list, so the hint carries what is already allowed.
+  $allowed = @()
+  try {
+    $ErrorActionPreference = "Continue"
+    $allowed = @(((npm config get allow-scripts 2>$null) | Out-String) -split '[,\r\n]' |
+      ForEach-Object { $_.Trim() } | Where-Object { $_ })
+  } catch { }
+  finally { $ErrorActionPreference = "Stop" }
+  $merged = @($allowed + $Skipped | Select-Object -Unique)
+  Write-Host "⚠ npm skipped the install scripts of: $($Skipped -join ', ')" -ForegroundColor Yellow
+  Write-Host "  Globals that use them may be incomplete. To allow the scripts once and reinstall:" -ForegroundColor Yellow
+  Write-Host "    npm install -g --allow-scripts=$($Skipped -join ',') $($Globals -join ' ')" -ForegroundColor Yellow
+  Write-Host "  or allow them for every global install: npm config set allow-scripts=$($merged -join ',') --location=user" -ForegroundColor Yellow
+}
+
 function Ensure-Node {
   param(
     [Parameter(Mandatory=$true)][int]$MajorVersion,
@@ -1625,9 +1647,18 @@ if (Get-Command fnm -ErrorAction SilentlyContinue) {
     }
     Write-Host "→ nvm-windows still installed ($env:NVM_HOME)$(if ($nvmGlobals) { "; its globals: $($nvmGlobals -join ' ')" })" -ForegroundColor Cyan
     if (& $confirm "Reinstall its globals under fnm and uninstall nvm-windows?") {
+      $skipped = @(); $skippedFor = @()
       foreach ($g in $nvmGlobals) {
-        if (-not (Test-Path (Join-Path $NpmGlobalPrefix "node_modules\$g"))) { npm install -g $g }
+        if (Test-Path (Join-Path $NpmGlobalPrefix "node_modules\$g")) { continue }
+        # Shown as it runs and kept, to find the "npm warn install-scripts" lines.
+        $out = @(& { $ErrorActionPreference = "Continue"; npm install -g $g 2>&1 } |
+          ForEach-Object { $line = "$_"; Write-Host $line; $line })
+        $s = @($out | ForEach-Object {
+          if ($_ -match '^npm warn install-scripts\s+(?<pkg>(@[^/\s]+/)?[^@\s]+)@\S+ \(') { $Matches.pkg }
+        })
+        if ($s) { $skipped += $s; $skippedFor += $g }
       }
+      if ($skipped) { Write-NpmSkippedScriptsHint -Skipped @($skipped | Select-Object -Unique) -Globals $skippedFor }
       winget uninstall --id CoreyButler.NVMforWindows -e --silent --disable-interactivity
       Write-Host "✓ nvm-windows removed — open a new terminal to drop it from PATH" -ForegroundColor Green
     }

@@ -37,8 +37,11 @@ One thing `update-windows.ps1` reports with `⚠` but does not do itself:
   not allow, so a global whose postinstall fetches a binary
   (azure-functions-core-tools, esbuild) is left with the old one or none. The run
   names the skipped packages and the globals that pull them in, and prints the
-  `npm install -g --allow-scripts=…` that reinstalls them. Allowing them is a
-  trust decision, so the script does not make it for you.
+  `npm install -g --allow-scripts=…` that reinstalls them, plus the
+  `npm config set allow-scripts=…` that allows them for good. That second line
+  already includes what your config allows, because `config set` replaces the
+  list rather than adding to it. Allowing them is a trust decision, so the
+  script does not make it for you.
 
 ## Detecting drift
 
