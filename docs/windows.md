@@ -7,7 +7,7 @@ the [Quick Start](../README.md#quick-start).
 
 - Windows 10/11 with WSL support
 - [winget](https://learn.microsoft.com/en-us/windows/package-manager/winget/) (App Installer from the Microsoft Store)
-- PowerShell run as Administrator. The bootstrap runs in the Windows PowerShell 5.1 a blank PC has, and installs PowerShell 7 (`pwsh`); every other script needs pwsh 7.4 or later and refuses to start in 5.1 ([ADR 0027](adr/0027-pwsh-7-required.md))
+- PowerShell run as Administrator. The bootstrap runs in the Windows PowerShell 5.1 a blank PC has, and installs PowerShell 7 (`pwsh`); every other script needs pwsh 7.4 or later and refuses to start in 5.1 ([ADR 0009](adr/0009-windows-host.md))
 
 ## Bootstrap a blank PC
 
@@ -61,6 +61,11 @@ On a blank PC, sudo is still off until bootstrap has run, so the first step need
 the elevated window. An organisation policy can also block sudo. Bootstrap and
 setup then print a ⚠ and carry on.
 
+Run the scripts from your own account, elevated with `sudo` or *Run as
+administrator*. Elevating as a *separate* admin account writes the per-user parts
+(PowerShell profile, PATH, `.wslconfig`, Git config, Windows Terminal) into that
+account instead of yours ([ADR 0009](adr/0009-windows-host.md)).
+
 > Already have Git and a `D:` drive? Skip the bootstrap — clone the repo and run
 > `.\setup-windows.ps1` directly.
 
@@ -69,7 +74,7 @@ setup then print a ⚠ and carry on.
 | Category | What gets set up |
 |---|---|
 | Apps | PowerShell 7, VS Code, Git, Rancher Desktop, PowerToys, 1Password, 7-Zip |
-| Language toolchains | **None by default** — Node, .NET, Aspire and Functions Core Tools live in WSL, where the code builds ([ADR 0021](adr/0021-windows-host-is-terminal-gui-and-azure-clis.md)). To build on the host anyway, set `InstallNode` (Node via fnm), `InstallAspire` or `InstallAzureFunctionsCoreTools` to `$true`. Turning one off never uninstalls it: the audit lists an existing install as an extra, with the uninstall command |
+| Language toolchains | **None by default** — Node, .NET, Aspire and Functions Core Tools live in WSL, where the code builds ([ADR 0009](adr/0009-windows-host.md)). To build on the host anyway, set `InstallNode` (Node via fnm), `InstallAspire` or `InstallAzureFunctionsCoreTools` to `$true`. Turning one off never uninstalls it: the audit lists an existing install as an extra, with the uninstall command |
 | CLI tools | ripgrep, bat, fd, jq, yq, sops, git-delta, lazygit, glow, yazi, micro, GitHub CLI, 1Password CLI (`op`) — the same basics `setup-ubuntu.sh` installs, so pwsh matches the WSL shell |
 | Agentic CLIs | Claude Code (native install, self-updating), Codex (winget), OpenCode (`opencode` — no winget package, so setup downloads the native build into `~/.opencode\bin` and checks it against the npm registry's sha512; `update-windows.ps1` refreshes it), T3 Code desktop app (winget; a T3 CLI service that would lock its `~/.t3` is removed — for code in WSL select the distro under Settings → Sharing & access, see [ubuntu.md](ubuntu.md#t3-code-on-wsl)) |
 | Fonts | JetBrains Mono Nerd Font (from its release zip; Cascadia Code ships with Windows). Starship's icons need it; setup makes it Windows Terminal's font (below) |

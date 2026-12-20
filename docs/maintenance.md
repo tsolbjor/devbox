@@ -11,7 +11,7 @@ nothing new, only upgrade what's there. Safe to rerun anytime.
 
 ```powershell
 # Windows — as Administrator: OS updates, Defender defs, Store apps, WSL,
-# winget upgrade --all, latest Node patch (fnm), global npm packages, OpenCode
+# winget upgrade --all, OpenCode, and Node's patch and npm globals when fnm/npm exist
 .\update-windows.ps1
 ```
 
@@ -128,14 +128,14 @@ What does not come back by itself, even from the default run:
 
 `hiberfil.sys` is reported, never changed. `powercfg /h /type reduced` shrinks
 it and keeps Fast Startup, while `powercfg /h off` removes it along with
-hibernation. Why the scripts are built this way: [ADR 0015](adr/0015-cleanup-scripts-ask-per-item.md).
+hibernation. Why the scripts are built this way: [ADR 0012](adr/0012-disk-dev-drive-and-wsl.md).
 
 ## Version pins
 
 `setup-ubuntu.sh` pins the .NET SDK, kubectl and Node major versions. The audit
 reports any gap. For Node, a rerun never moves the default out from under you:
 reconciling it is an explicit step
-([ADR 0011](adr/0011-reconcile-version-pins-explicitly.md)):
+([ADR 0005](adr/0005-tools-and-version-pins.md)):
 
 ```bash
 bash update-ubuntu.sh --pins      # asks first; --pins-yes to accept
@@ -143,7 +143,7 @@ bash update-ubuntu.sh --pins      # asks first; --pins-yes to accept
 
 - **.NET** needs no flag: SDKs install side by side, so a plain
   `bash setup-ubuntu.sh` adds the pinned SDK and leaves the old one in place.
-- **Node** comes from mise (fnm on a Windows host), and the pin is only its
+- **Node** comes from mise (fnm on a Windows host that turned `InstallNode` on), and the pin is only its
   *default*, kept in `~/.config/mise/conf.d/node.toml`. A project's `.nvmrc` /
   `.node-version` wins inside that directory. A setup rerun leaves the default
   where it is and warns; `--pins` installs the pinned major and makes it the
@@ -151,7 +151,7 @@ bash update-ubuntu.sh --pins      # asks first; --pins-yes to accept
   every Node version, so they survive both.
 - **kubectl** comes from mise, with the pin as a version prefix: `update-ubuntu.sh`
   keeps it on that minor's newest patch, and a new pin installs beside the old minor
-  on the next `bash setup-ubuntu.sh` ([ADR 0025](adr/0025-kubectl-follows-its-pin-through-mise.md)).
+  on the next `bash setup-ubuntu.sh` ([ADR 0005](adr/0005-tools-and-version-pins.md)).
   A client folder's own `mise.toml` can pin the kubectl its cluster needs.
 
 ## Silencing what is neither

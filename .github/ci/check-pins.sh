@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Check the three version pins in setup-ubuntu.sh against endoflife.date.
-# Nothing in the scripts warns when a pin ages out (ADR 0011), so CI does,
+# Nothing in the scripts warns when a pin ages out (ADR 0005), so CI does,
 # on every push and on the weekly schedule:
 #
 # - fail when a pinned release has reached end of life

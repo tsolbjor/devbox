@@ -33,7 +33,7 @@ jobs:
           if ($r) { exit 1 }
 
   # Each pin against endoflife.date: fails once a pinned release is out of
-  # support, warns 90 days ahead (ADR 0011: nothing else warns).
+  # support, warns 90 days ahead (ADR 0005: nothing else warns).
   pins:
     runs-on: ubuntu-latest
     steps:

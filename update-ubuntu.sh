@@ -61,7 +61,7 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --skip-apt)          UPDATE_APT=false ;;
     --skip-mise-tools)   UPDATE_MISE_TOOLS=false ;;
-    # These tools come from mise now (ADR 0020); one flag covers them all.
+    # These tools come from mise now (ADR 0005); one flag covers them all.
     --skip-starship|--skip-zoxide|--skip-delta|--skip-lazygit|--skip-stern|--skip-glow|--skip-yq|--skip-sops|--skip-yazi|--skip-atuin|--skip-k9s|--skip-kubectx|--skip-kubelogin)
       echo "⚠ $1 is gone: that tool updates with mise now — use --skip-mise-tools" >&2 ;;
     --skip-aspire)       UPDATE_ASPIRE=false ;;
@@ -70,7 +70,7 @@ while [[ $# -gt 0 ]]; do
     --skip-azd)          UPDATE_AZD=false ;;
     --skip-dotnet)       UPDATE_DOTNET=false ;;
     --skip-dotnet-tools) UPDATE_DOTNET_TOOLS=false ;;
-    # Node's patch updates come with the mise tools now (ADR 0020).
+    # Node's patch updates come with the mise tools now (ADR 0005).
     --skip-node)
       echo "⚠ --skip-node is gone: Node updates with mise now — use --skip-mise-tools" >&2 ;;
     --pins)              UPDATE_PINS=true ;;
@@ -158,7 +158,7 @@ update_apt() {
   echo "✓ apt packages up to date"
 }
 
-# The CLI tools setup-ubuntu.sh installs through mise (ADR 0020), all in one step:
+# The CLI tools setup-ubuntu.sh installs through mise (ADR 0005), all in one step:
 # `mise upgrade` moves every `latest` entry and keeps the replaced version until
 # mise's own auto-prune removes it a day later. Run from $HOME, so a project
 # mise.toml in the current directory doesn't join in; tools other global configs

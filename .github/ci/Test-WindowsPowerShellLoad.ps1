@@ -1,7 +1,7 @@
 ﻿# Run under Windows PowerShell 5.1 (powershell.exe), the shell a fresh machine
 # has. Only bootstrap-windows.ps1 runs there; it installs pwsh 7, and every other
 # script starts with #Requires -Version 7.4, which 5.1 reports before any syntax
-# error (ADR 0027). So the others are checked for that line only, and bootstrap
+# error (ADR 0009). So the others are checked for that line only, and bootstrap
 # for loading the two ways it is actually run:
 #
 #   from disk   — 5.1 reads a BOM-less file as the ANSI code page, where the

@@ -28,7 +28,7 @@ $Config = @{
   }
   Install7Zip            = $true
   # Language toolchains live in WSL; the host is the terminal, GUI apps and the
-  # Azure CLIs (ADR 0021). These stay available for someone who builds on the
+  # Azure CLIs (ADR 0009). These stay available for someone who builds on the
   # host, but are off by default. Turning one off never uninstalls it: the audit
   # lists an existing install as an extra, with the uninstall command.
   InstallNode            = $false  # host Node via fnm (per-project versions; see Ensure-Node)
@@ -77,7 +77,7 @@ $Config = @{
   # Per-folder environment via mise: a trusted mise.toml's [env] above a client's
   # repos sets that client's KUBECONFIG and AZURE_CONFIG_DIR on entering the folder
   # and drops them on leaving it. Same tool and file format as the WSL shell
-  # (ADR 0014). Its profile block wraps Starship's prompt, so it is written after
+  # (ADR 0006). Its profile block wraps Starship's prompt, so it is written after
   # the Starship line. See docs/windows.md.
   InstallMise = $true
 
@@ -158,7 +158,7 @@ $Config = @{
   # Windows Terminal — ships with Windows 11; nothing is installed. These keys are
   # merged one by one into its settings.json (every other setting is kept), and
   # only once it has been launched and written that file. $null leaves a key as
-  # it is. ADR 0026.
+  # it is. ADR 0010.
   WindowsTerminal = @{
     Configure         = $true
     DefaultProfileWsl = $true            # new tabs open the UbuntuDistroName profile (defaultProfile)
@@ -186,7 +186,7 @@ $Config = @{
   # WSL VM settings, merged key by key into ~/.wslconfig on the Windows side: keys
   # not listed here, and lines you added yourself, are kept. A $null value leaves
   # that key as it is in the file, except memory/processors, which auto-detect.
-  # ADR 0019.
+  # ADR 0012.
   WslConfig = @{
     memory          = $null   # e.g. "8GB", or $null = 75% of system RAM
     processors      = $null   # e.g. 4,   or $null = every logical processor, written out
@@ -217,7 +217,7 @@ $Config = @{
 
   # Windows system settings
   EnableLongPaths        = $true   # removes 260-char path limit
-  EnableOpenSSHAgent     = $true   # Windows' OpenSSH agent, for Windows-side git. It does not reach into WSL, which runs its own (ADR 0022)
+  EnableOpenSSHAgent     = $true   # Windows' OpenSSH agent, for Windows-side git. It does not reach into WSL, which runs its own (ADR 0008)
   ExcludeWslFromDefender = $true   # excludes WSL vhdx from real-time scanning
   SudoMode               = "forceNewWindow"  # enable Windows sudo (24H2+) if off: forceNewWindow | disableInput |
                                              # normal (inline). An already-enabled mode is kept. $null = leave alone
@@ -423,35 +423,6 @@ function Get-InstalledFontFamilies {
   }
 
   return $fontFamilies | Select-Object -Unique
-}
-
-function Ensure-FontPackageRegistered {
-  param(
-    [Parameter(Mandatory=$true)][string]$PackageId,
-    [Parameter(Mandatory=$true)][string[]]$FontFaces,
-    [int]$MaxAttempts = 5,
-    [int]$RetryDelaySeconds = 2
-  )
-
-  Install-WingetPackage -Id $PackageId
-
-  for ($attempt = 1; $attempt -le $MaxAttempts; $attempt++) {
-    $installedFonts = Get-InstalledFontFamilies
-    $matchedFace = $FontFaces | Where-Object { $installedFonts -contains $_ } | Select-Object -First 1
-    if ($matchedFace) {
-      Write-Host "✓ Font registered: $matchedFace" -ForegroundColor Green
-      return $matchedFace
-    }
-
-    if ($attempt -lt $MaxAttempts) {
-      Write-Host "→ Waiting for font registration: $PackageId (attempt $attempt/$MaxAttempts)" -ForegroundColor Cyan
-      Start-Sleep -Seconds $RetryDelaySeconds
-    }
-  }
-
-  Write-Warning "Installed '$PackageId', but Windows did not register any expected font family: $($FontFaces -join ', ')."
-  Write-Warning "A sign out or reboot may still be required before apps can use the new font."
-  return $null
 }
 
 function Wait-ForFontRegistration {
@@ -840,7 +811,7 @@ function Set-ManagedProfileBlock {
   Write-Host "✓ $Label configured in: $Path" -ForegroundColor Green
 }
 
-# pwsh 7's profile only (ADR 0027). Blocks an earlier run wrote into the Windows
+# pwsh 7's profile only (ADR 0009). Blocks an earlier run wrote into the Windows
 # PowerShell 5.1 profile stay where they are; setup no longer maintains them.
 function Get-PowerShellProfileTargets {
   $docs = [Environment]::GetFolderPath("MyDocuments")
@@ -972,7 +943,7 @@ function Get-StaleWslTerminalProfiles {
 
 # Windows Terminal ships with Windows 11, so this installs nothing: it merges the
 # keys in $Config.WindowsTerminal into settings.json the way the Rancher Desktop
-# settings are merged, keeping everything else. ADR 0026.
+# settings are merged, keeping everything else. ADR 0010.
 function Ensure-WindowsTerminalSettings {
   param(
     [Parameter(Mandatory=$true)]$WtConfig,

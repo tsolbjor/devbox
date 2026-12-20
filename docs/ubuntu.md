@@ -5,7 +5,7 @@ Ubuntu machine. For the short version, see the [Quick Start](../README.md#quick-
 
 ## Prerequisites
 
-- Ubuntu 20.04 LTS or later — inside WSL2, or native
+- Ubuntu 24.04 LTS (the version CI tests) — inside WSL2, or native
 - sudo access
 
 ## Running it
@@ -51,7 +51,7 @@ After the script finishes it prints next steps (and, with signing on, your SSH p
 ### Signing commits
 
 Commits are **not signed by default**
-([ADR 0029](adr/0029-commit-signing-off-by-default.md)): git logs in over HTTPS
+([ADR 0008](adr/0008-git-https-auth-and-opt-in-signing.md)): git logs in over HTTPS
 through the Credential Manager, and Azure DevOps ignores signatures anyway. Turn it
 on when a repo's branch protection requires signed commits, or you want GitHub's
 Verified badge:
@@ -62,7 +62,7 @@ GIT_SIGN_COMMITS=true bash setup-ubuntu.sh     # or set it in PARAMETERS
 
 Run it in a terminal: it creates the key with a passphrase (keep it in 1Password).
 Commits and tags are then SSH-signed with `~/.ssh/id_ed25519`
-([ADR 0022](adr/0022-ssh-key-for-signing-only-through-an-agent.md)):
+([ADR 0008](adr/0008-git-https-auth-and-opt-in-signing.md)):
 
 - **GitHub:** add the public key under Settings → SSH and GPG keys → *New SSH key*,
   with key type **Signing Key**. That gives the Verified badge. An authentication key
@@ -200,7 +200,7 @@ app's server for `~/.t3`, so setup offers to remove it with `t3 uninstall`
 `~/.t3/userdata` are kept, and `audit-ubuntu.sh` reports a leftover CLI. The same
 applies on Windows: a T3 CLI service there holds the app's own `~/.t3`, and the
 app then refuses to start ("This T3 home is unavailable"). `setup-windows.ps1`
-removes that service. See [ADR 0016](adr/0016-t3-code-desktop-app-with-wsl-backend.md).
+removes that service. See [ADR 0007](adr/0007-agent-tools-from-vendor-installers.md).
 
 ## Customisation
 

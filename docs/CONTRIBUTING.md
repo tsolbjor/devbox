@@ -2,7 +2,7 @@
 
 ## Dev environment
 
-A `.devcontainer/` is included for working on the scripts themselves. Open the repo in VS Code and select **Reopen in Container** — it provides Ubuntu 22.04 with git, build tools, ripgrep, fd, jq, and the GitHub CLI pre-installed.
+A `.devcontainer/` is included for working on the scripts themselves. Open the repo in VS Code and select **Reopen in Container** — it provides Ubuntu 24.04 with git, build tools, ripgrep, fd, jq, and the GitHub CLI pre-installed.
 
 Before building the container, set your identity in `.devcontainer/devcontainer.json`:
 
@@ -21,14 +21,14 @@ Before building the container, set your identity in `.devcontainer/devcontainer.
 
 **Fail loudly, skip gracefully.** Hard prerequisites (missing winget, unset `GIT_NAME`) should throw/exit immediately with a clear message. Optional steps that can't run yet (Rancher Desktop not launched, git not in PATH) should warn and continue.
 
-**A new tool clears the bar first.** Someone uses it weekly. It updates itself, or apt, winget or mise covers its updates. It needs no special audit code. It is off by default if only some people use it. See [ADR 0024](adr/0024-bar-for-adding-a-tool.md).
+**A new tool clears the bar first.** Someone uses it weekly. It updates itself, or apt, winget or mise covers its updates. It needs no special audit code. It is off by default if only some people use it. See [ADR 0002](adr/0002-idempotent-scripts-and-parsed-audits.md).
 
 ## Conventions
 
 ### Bash (`setup-ubuntu.sh`)
 
 - Strict mode: `set -euo pipefail`
-- Function names: `snake_case` verbs — `ensure_pkg`, `ensure_kubectl`, `ensure_wsl_conf`
+- Function names: `snake_case` verbs — `ensure_pkg`, `ensure_dotnet`, `ensure_wsl_conf`
 - Variables: `UPPER_CASE` for env/config, `lower_case` for locals inside functions
 - Output symbols: `✓` already satisfied · `→` taking action · `⚠` warning
 
@@ -50,7 +50,7 @@ ensure_thing() {
 - Function names: `PascalCase` verb-noun — `Ensure-WSL`, `Install-WingetPackage`, `Get-SystemResources`
 - Config: top-level `$Config` hashtable; `$null` values are resolved at runtime (e.g. WSL memory auto-detects to 75% of system RAM)
 - Output: `Write-Host` with `-ForegroundColor Green` (✓), `Cyan` (→), `Write-Warning` (⚠)
-- Target pwsh 7.4+: every script but `bootstrap-windows.ps1` starts with `#Requires -Version 7.4`, so PS7 syntax (`??`, `?:`, `` `e ``) is fine there. `bootstrap-windows.ps1` alone stays Windows PowerShell 5.1–compatible and pure ASCII ([ADR 0027](adr/0027-pwsh-7-required.md))
+- Target pwsh 7.4+: every script but `bootstrap-windows.ps1` starts with `#Requires -Version 7.4`, so PS7 syntax (`??`, `?:`, `` `e ``) is fine there. `bootstrap-windows.ps1` alone stays Windows PowerShell 5.1–compatible and pure ASCII ([ADR 0009](adr/0009-windows-host.md))
 
 ```powershell
 function Ensure-Thing {
@@ -73,10 +73,10 @@ CI runs on every push and pull request, and weekly on a schedule, because upstre
 docker run --rm -v "$PWD:/src:ro" ubuntu:24.04 bash /src/.github/ci/ubuntu-idempotency.sh
 ```
 
-The Windows script has no end-to-end CI (winget, WSL and Rancher Desktop don't run on a hosted runner). Run it on a clean machine, then again — the second run should produce only `✓` lines. Save `.ps1` files as UTF-8 with a BOM (`bootstrap-windows.ps1`: pure ASCII) — see [CLAUDE.md](../CLAUDE.md) and [ADR 0012](adr/0012-powershell-utf8-bom.md).
+The Windows script has no end-to-end CI (winget, WSL and Rancher Desktop don't run on a hosted runner). Run it on a clean machine, then again — the second run should produce only `✓` lines. Keep `bootstrap-windows.ps1` pure ASCII; the other `.ps1` files keep their UTF-8 BOM ([ADR 0009](adr/0009-windows-host.md)).
 
 For the Windows script, the Rancher Desktop function requires that app to have been launched at least once before its settings file exists.
 
 ## Submitting changes
 
-Open a pull request against `main`. Keep changes focused — one logical change per PR. The scripts are the product; update the docs (`README.md`, `docs/windows.md`, `docs/ubuntu.md`) if what gets installed or configured changes. A significant design decision gets an ADR in `docs/adr/`; work planned for later goes in `docs/plans/`.
+Open a pull request against `main`. Keep changes focused — one logical change per PR. The scripts are the product; update the docs (`README.md`, `docs/windows.md`, `docs/ubuntu.md`) if what gets installed or configured changes. A design decision updates its ADR in `docs/adr/`, or adds one for a new area; work planned for later goes in `docs/plans/`.

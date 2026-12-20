@@ -1,5 +1,5 @@
-# Use Ubuntu 22.04 LTS as the base image
-FROM mcr.microsoft.com/devcontainers/base:ubuntu-22.04
+# Ubuntu 24.04 LTS, the version CI tests the scripts on
+FROM mcr.microsoft.com/devcontainers/base:ubuntu-24.04
 
 # Install essential development packages
 RUN apt-get update && export DEBIAN_FRONTEND=noninteractive \

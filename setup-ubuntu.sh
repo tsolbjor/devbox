@@ -62,7 +62,7 @@ INSTALL_AZURE_CLI="${INSTALL_AZURE_CLI:-true}"    # `az`, from Microsoft's apt r
 INSTALL_MISE="${INSTALL_MISE:-true}"              # per-folder environment: a trusted mise.toml's [env] — e.g. a
                                                   # client's KUBECONFIG and AZURE_CONFIG_DIR, see docs/ubuntu.md.
                                                   # Also installs the CLI tools below (k9s, stern, starship,
-                                                  # zoxide, delta, …): without mise they are skipped (ADR 0020)
+                                                  # zoxide, delta, …): without mise they are skipped (ADR 0005)
 MISE_MIN_VERSION="${MISE_MIN_VERSION:-2026.11.1}"  # older mise cannot read lockfile revision 4
 INSTALL_1PASSWORD_CLI="${INSTALL_1PASSWORD_CLI:-true}"  # `op`, from 1Password's apt repo. On WSL it cannot reach the
                                                   # Windows desktop app; use op.exe for that (docs/ubuntu.md)
@@ -136,7 +136,7 @@ MIGRATE_LEGACY_NODE="${MIGRATE_LEGACY_NODE:-ask}"      # ask | yes | no — move
 # T3 Code is a GUI over those agents, from its own installer (ensure_t3_code); it
 # does not update itself, so `update-ubuntu.sh` runs `t3 update`. On WSL the
 # Windows desktop app is the one to use: select this distro under Settings →
-# Sharing & access and the app runs and updates its own server here (ADR 0016).
+# Sharing & access and the app runs and updates its own server here (ADR 0007).
 # The CLI would only compete with it for ~/.t3, so WSL gets just the agent CLIs.
 # OpenCode (opencode.ai) is a provider-agnostic agent CLI, from its own installer
 # (ensure_opencode): a native binary in ~/.opencode/bin plus a ~/.local/bin shim.
@@ -153,9 +153,9 @@ CONFIGURE_WSL_CONF="${CONFIGURE_WSL_CONF:-auto}"   # merge /etc/wsl.conf — aut
 WSL_ENABLE_SYSTEMD="${WSL_ENABLE_SYSTEMD:-true}"   # requires Windows 11 22H2+ / WSL 2.0
 SET_ZSH_DEFAULT="${SET_ZSH_DEFAULT:-true}"
 SET_GIT_DEFAULTS="${SET_GIT_DEFAULTS:-true}"
-GIT_SIGN_COMMITS="${GIT_SIGN_COMMITS:-false}"     # SSH-sign commits/tags through an agent (ADR 0029: off by
+GIT_SIGN_COMMITS="${GIT_SIGN_COMMITS:-false}"     # SSH-sign commits/tags through an agent (ADR 0008: off by
                                                   # default; true also turns on the key and agent below)
-ENSURE_SSH_KEY="${ENSURE_SSH_KEY:-$GIT_SIGN_COMMITS}"   # the key that signs commits (ADR 0022) — created with a
+ENSURE_SSH_KEY="${ENSURE_SSH_KEY:-$GIT_SIGN_COMMITS}"   # the key that signs commits (ADR 0008) — created with a
                                                   # passphrase, so only in a terminal; git logs in over HTTPS
 ADD_SSH_KEY_PASSPHRASE="${ADD_SSH_KEY_PASSPHRASE:-ask}"   # ask | yes | no — offer `ssh-keygen -p` for an existing
                                                           # key that has no passphrase (never changed silently)
@@ -358,7 +358,7 @@ ensure_git_credential_manager() {
 }
 
 # The SSH key signs commits; it does not log in anywhere (git uses HTTPS through
-# GCM — ADR 0022). It gets a passphrase, so it is made only where someone can type
+# GCM — ADR 0008). It gets a passphrase, so it is made only where someone can type
 # one: a run with no terminal (CI, a pipe) makes no key, and signing stays off.
 ensure_ssh_key() {
   if [[ -f "$SSH_KEY_PATH" ]]; then
@@ -391,7 +391,7 @@ ensure_ssh_key_passphrase() {
   ssh-keygen -p -f "$SSH_KEY_PATH"
 }
 
-# The agent git signs through (ADR 0022). A user unit of devbox's own rather than
+# The agent git signs through (ADR 0008). A user unit of devbox's own rather than
 # the ssh-agent.service openssh-client ships, which starts only in an X11 session.
 # The socket sits at a fixed path in $XDG_RUNTIME_DIR, so the generated rc can
 # point SSH_AUTH_SOCK at it whatever started it.
@@ -540,7 +540,7 @@ ensure_azure_cli() {
 # mise, used here for its per-folder environment only: a trusted mise.toml's [env]
 # applies inside its directory tree and is dropped on leaving it, which is how a
 # client folder picks its own KUBECONFIG and AZURE_CONFIG_DIR. The pwsh side uses
-# the same tool and file format (ADR 0014). From mise's apt repo, so
+# the same tool and file format (ADR 0006). From mise's apt repo, so
 # update-ubuntu.sh's apt upgrade keeps it current. Its shell hook lives in
 # ~/.config/devbox/<shell>rc. direnv stays alongside it for repos that ship their
 # own .envrc. A mise installed some other way (mise.run into ~/.local/bin) is left alone.
@@ -560,7 +560,7 @@ ensure_mise() {
   fi
 }
 
-# The CLI tools devbox installs through mise (ADR 0020): one generated file,
+# The CLI tools devbox installs through mise (ADR 0005): one generated file,
 # MISE_TOOLS_FILE, lists them. It is rendered from the INSTALL_* flags (a pure
 # function, so `--render-mise` reproduces it for the audit) and rewritten on every
 # run, like ~/.config/devbox/<shell>rc. mise reads every conf.d file as global
@@ -631,7 +631,7 @@ render_mise_tools() {
   local spec flag tool version bins
   cat <<'HEADER'
 # Generated by devbox (setup-ubuntu.sh) and rewritten on every run: edits here are lost.
-# The CLI tools devbox installs through mise (ADR 0020). update-ubuntu.sh moves the
+# The CLI tools devbox installs through mise (ADR 0005). update-ubuntu.sh moves the
 # `latest` ones with `mise upgrade`. Your own global tools go in
 # ~/.config/mise/config.toml, which mise reads alongside this file.
 HEADER
@@ -779,14 +779,14 @@ ensure_1password_app() {
   ensure_pkg 1password
 }
 
-# Node comes from mise, not apt (ADR 0020; fnm before it). Client repos pin their
+# Node comes from mise, not apt (ADR 0005; fnm before it). Client repos pin their
 # own Node (.nvmrc, .node-version, mise.toml) and mise switches on `cd`: devbox.toml
 # turns on its reading of the first two (idiomatic_version_file_enable_tools).
 # NODE_MAJOR_VERSION is only the *default*.
 #
 # The default lives in NODE_DEFAULT_FILE, apart from the rendered devbox.toml: it is
 # written once and then left alone, because moving it changes every shell outside a
-# pinned project — a decision, not a refresh (ADR 0011). `update-ubuntu.sh --pins`
+# pinned project — a decision, not a refresh (ADR 0005). `update-ubuntu.sh --pins`
 # asks and moves it; a rerun only reports a gap. mise upgrade (update-ubuntu.sh)
 # moves it to the newest patch of its major.
 #
@@ -1636,7 +1636,7 @@ render_devbox_ssh_agent() {
   [[ "$ENSURE_SSH_AGENT" == "true" ]] || return 0
   cat <<AGENT
 
-# ssh-agent that git signs commits through (ADR 0022): the session's own agent wins.
+# ssh-agent that git signs commits through (ADR 0008): the session's own agent wins.
 if [ -z "\${SSH_AUTH_SOCK:-}" ] && [ -S "\${XDG_RUNTIME_DIR:-/run/user/\$(id -u)}/$SSH_AGENT_SOCKET_NAME" ]; then
   export SSH_AUTH_SOCK="\${XDG_RUNTIME_DIR:-/run/user/\$(id -u)}/$SSH_AGENT_SOCKET_NAME"
 fi
@@ -1927,7 +1927,7 @@ configure_starship() {
 # Keyed on the pinned SDK, not on "is dotnet present at all". .NET SDKs install
 # side by side, so bumping DOTNET_SDK_VERSION and rerunning adds the new one and
 # leaves the old in place — nothing is removed and no project stops building.
-# (kubectl's pin moves the same way, through mise — ADR 0025; Node's default does
+# (kubectl's pin moves the same way, through mise — ADR 0005; Node's default does
 # not, see ensure_node.) `update-ubuntu.sh` moves each installed major to its
 # newest band.
 
@@ -2167,7 +2167,7 @@ docker_check() {
   fi
 }
 
-# git's gpg.ssh.program on this machine, ~/.config/devbox/ssh-sign (ADR 0022).
+# git's gpg.ssh.program on this machine, ~/.config/devbox/ssh-sign (ADR 0008).
 # git signs through `ssh-keygen -Y sign`, which finds the agent through
 # SSH_AUTH_SOCK alone. Programs that never read the generated rc — the T3 Code
 # server and its agents, which Windows starts in WSL, a cron job — have none, so
@@ -2233,7 +2233,7 @@ ensure_git_signing() {
   # SSH-sign commits/tags through the agent. GitHub verifies them once the public key
   # is added there as a *Signing key*. user.signingkey holds the key itself (key::),
   # not a path: git then signs with whichever agent holds it — this one, or the one
-  # VS Code forwards into a dev container, where ~/.ssh does not exist (ADR 0022).
+  # VS Code forwards into a dev container, where ~/.ssh does not exist (ADR 0008).
   [[ -f "${SSH_KEY_PATH}.pub" ]] || { echo "⚠ No SSH key at ${SSH_KEY_PATH}.pub; skipping commit signing."; return; }
   ensure_git_config "gpg.format" "ssh"
   ensure_git_config "user.signingkey" "key::$(awk '{print $1" "$2}' "${SSH_KEY_PATH}.pub")"
@@ -2566,7 +2566,7 @@ if [[ -f "${SSH_KEY_PATH}.pub" && "$SET_GIT_DEFAULTS" == "true" && "$GIT_SIGN_CO
 elif [[ "$GIT_SIGN_COMMITS" == "true" ]]; then
   echo " 1. To sign commits, rerun this in a terminal: it creates an SSH key with a passphrase"
 else
-  echo " 1. Commits are not signed (ADR 0029). To sign them: GIT_SIGN_COMMITS=true bash setup-ubuntu.sh"
+  echo " 1. Commits are not signed (ADR 0008). To sign them: GIT_SIGN_COMMITS=true bash setup-ubuntu.sh"
 fi
 echo " 2. Authenticate GitHub CLI: gh auth login"
 echo " 3. Clone repos into: $CODE_DIR"

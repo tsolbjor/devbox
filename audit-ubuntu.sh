@@ -67,7 +67,7 @@ if [[ -x "$DOTNET_INSTALL_DIR/dotnet" ]]; then
   export DOTNET_ROOT="$DOTNET_INSTALL_DIR" PATH="$DOTNET_INSTALL_DIR:$PATH"
 fi
 # And mise's shims, which the generated rc puts first: the CLI tools come from
-# mise (ADR 0020), and every check below should see the copy a shell sees.
+# mise (ADR 0005), and every check below should see the copy a shell sees.
 MISE_SHIMS="${MISE_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/mise}/shims"
 MISE_TOOLS_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/mise/conf.d/devbox.toml"
 NODE_DEFAULT_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/mise/conf.d/node.toml"
@@ -104,7 +104,7 @@ mapfile -t EXPECTED_APT < <(
 )
 
 # On WSL, `t3` is not expected: the Windows T3 Code desktop app runs its own
-# server in the distro (INSTALL_T3_CODE=auto → native only; ADR 0016). The
+# server in the distro (INSTALL_T3_CODE=auto → native only; ADR 0007). The
 # "T3 Code" section below reports a CLI install left there instead.
 cmd_denylist="$CMD_DENYLIST"
 on_wsl && cmd_denylist="$cmd_denylist t3"
@@ -379,15 +379,15 @@ if [[ "$CHECK_CONFIG" == "true" ]]; then
     fi
   fi
 
-  # Commit signing (ADR 0022): the key itself in user.signingkey (key::, so a dev
+  # Commit signing (ADR 0008): the key itself in user.signingkey (key::, so a dev
   # container's forwarded agent can sign too), and an agent to sign through. Off by
-  # default (ADR 0029): checked when GIT_SIGN_COMMITS is true in the environment or
+  # default (ADR 0008): checked when GIT_SIGN_COMMITS is true in the environment or
   # as setup's default, the same way setup itself reads it.
   sign_commits="${GIT_SIGN_COMMITS:-$(sed -nE 's/^GIT_SIGN_COMMITS="\$\{GIT_SIGN_COMMITS:-([a-z]+)\}".*/\1/p' "$SETUP")}"
   if command -v git >/dev/null 2>&1 && [[ "$sign_commits" != "true" ]]; then
     # Earlier setups turned signing on; setup leaves that in place rather than undo it.
     if [[ "$(git config --global --get commit.gpgsign 2>/dev/null)" == "true" ]]; then
-      report_info "git commit.gpgsign is on, though setup no longer turns signing on (ADR 0029) — keep it: GIT_SIGN_COMMITS=true bash setup-ubuntu.sh; or turn it off: git config --global --unset commit.gpgsign"
+      report_info "git commit.gpgsign is on, though setup no longer turns signing on (ADR 0008) — keep it: GIT_SIGN_COMMITS=true bash setup-ubuntu.sh; or turn it off: git config --global --unset commit.gpgsign"
     fi
   fi
   if command -v git >/dev/null 2>&1 && [[ "$sign_commits" == "true" ]]; then

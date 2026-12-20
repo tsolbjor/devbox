@@ -1,0 +1,60 @@
+# 0008. Git logs in over HTTPS through GCM; commit signing is opt-in, on Ubuntu only
+
+- **Date:** 2026-12-20
+- **Status:** Accepted
+- **Former records:** 0008, 0022, 0029, 0031
+
+## Context
+
+- Azure DevOps clients mostly hand out HTTPS remotes and authenticate with Entra.
+  Signing in on both sides of the WSL boundary, or keeping PATs in plain text, is worse
+  than one shared login.
+- An SSH key used to do both login and signing, with no passphrase and no agent. VS
+  Code copies `.gitconfig` into a dev container but not the key file, so signing broke
+  there.
+- Signing only proves who *wrote* a commit. Azure DevOps neither verifies nor shows
+  signatures. A passphrase must be typed after every restart, and until then tools
+  that commit without a terminal (T3 Code's agents, scripts) fail.
+
+## Decision
+
+- **Authentication:** HTTPS only. On WSL (`USE_WINDOWS_GCM=auto`),
+  `ensure_git_credential_manager` sets `credential.helper` to Git for Windows'
+  `git-credential-manager.exe`. `useHttpPath=true` is scoped to `dev.azure.com`; set
+  globally it makes GCM store a GitHub credential per repository. Native Ubuntu sets
+  nothing; `gh auth login` covers GitHub. Existing `git@` remotes keep working.
+- **Signing is off by default** (`GIT_SIGN_COMMITS=false`). `ENSURE_SSH_KEY` and
+  `ENSURE_SSH_AGENT` follow it.
+- **With `GIT_SIGN_COMMITS=true`**, `setup-ubuntu.sh` sets up signing through an agent:
+  - a key with a passphrase, created only in a terminal; an old key without one is
+    offered `ssh-keygen -p` (`ADD_SSH_KEY_PASSPHRASE`);
+  - `devbox-ssh-agent.service`, a systemd user agent the rc points `SSH_AUTH_SOCK` at,
+    unless the session already has an agent;
+  - `user.signingkey = key::<public key>`, so a dev container signs through VS Code's
+    forwarded agent;
+  - `gpg.ssh.program` = the generated `~/.config/devbox/ssh-sign`, which finds the agent
+    for callers that never read the rc, set through an include file so dev containers
+    skip it.
+- **Existing machines are left alone.** Setup never unsets `commit.gpgsign` or deletes a
+  key; the audit reports signing still on as info.
+- **Windows doesn't sign.** Setup sets no `core.sshCommand` or `gpg.ssh.program`.
+  Commits are made in WSL ([ADR 0009](0009-windows-host.md)).
+
+## Alternatives considered
+
+- **Signing on by default:** a passphrase prompt per restart and blocked unattended
+  commits, for a benefit most repos here don't use. **Without a passphrase:** anyone who
+  reads the key file signs as you.
+- **Sign in WSL through the Windows OpenSSH agent over a relay:** one `ssh-add` would
+  outlast a WSL restart, but it adds a third-party relay for an opt-in feature.
+- **The 1Password SSH agent:** convenient where the app runs, but vendor-bound and
+  needs a bridge on WSL. It stays open as a personal setup.
+- **SSH for authentication too:** two auth paths for hosts GCM already covers.
+
+## Consequences
+
+- WSL depends on Git for Windows being installed, which `setup-windows.ps1` does.
+- A repo whose branch protection requires signed commits rejects pushes until the user
+  sets `GIT_SIGN_COMMITS=true` and reruns setup. After each WSL restart, the first
+  signed commit asks for the passphrase.
+- Signing inside a dev container through the forwarded agent is not yet verified.

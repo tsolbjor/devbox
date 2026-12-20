@@ -10,7 +10,7 @@
 #   4. This repo cloned to D:\code  - so setup-windows.ps1 is on disk to run
 #   5. Windows sudo enabled         - so later runs need no "Run as administrator" window
 #   6. PowerShell 7 (pwsh)          - winget-installed if missing; the other scripts
-#                                     require it (ADR 0027)
+#                                     require it (ADR 0009)
 #
 # Apart from pwsh it installs no apps and leaves WSL alone - that's setup-windows.ps1's job.
 # This is the one script that runs in Windows PowerShell 5.1, the only PowerShell a

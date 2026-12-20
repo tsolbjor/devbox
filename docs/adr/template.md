@@ -1,7 +1,7 @@
-# NNNN. Title in the imperative — what was decided
+# NNNN. Title — what is decided
 
-- **Date:** YYYY-MM-DD
-- **Status:** Proposed | Accepted | Superseded by [NNNN](NNNN-title.md) | Deprecated
+- **Date:** YYYY-MM-DD (last changed)
+- **Status:** Accepted
 
 ## Context
 

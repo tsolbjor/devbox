@@ -324,7 +324,7 @@ if ($Config.CheckApps) {
     # scrape above cannot see them.
     foreach ($f in @($setup.Fonts) + @($setup.CloudCLIs) + @($setup.CliTools)) { if ($f) { [void]$expected.Add($f) } }
     # A package setup installs only behind a $Config flag is expected only while
-    # the flag is on; otherwise turning one off (ADR 0021) would read as "missing".
+    # the flag is on; otherwise turning one off (ADR 0009) would read as "missing".
     # One-line `if ($Config.X) { Install-WingetPackage -Id "Y" }` gates are read
     # from setup; ids installed inside an Ensure-* function are gated by its caller's flag.
     $setupText = Get-Content $Config.SetupScript -Raw
@@ -541,7 +541,7 @@ if ($Config.CheckNpmGlobals -and $setup.InstallNode) {
 }
 
 # ---------- npm globals ----------
-# Only while setup provides host Node (InstallNode, off by default since ADR 0021):
+# Only while setup provides host Node (InstallNode, off by default since ADR 0009):
 # otherwise setup's globals are not expected, and a host Node someone keeps is theirs.
 if ($Config.CheckNpmGlobals -and $setup.InstallNode) {
   Write-Section "npm -g globals"
@@ -827,7 +827,7 @@ if ($Config.CheckConfigFiles) {
       } else { Report-Ok "Windows Terminal settings match setup." }
     }
   }
-  # PowerShell profile — Starship init + the managed blocks. pwsh 7 only (ADR 0027):
+  # PowerShell profile — Starship init + the managed blocks. pwsh 7 only (ADR 0009):
   # blocks left in the Windows PowerShell 5.1 profile are no longer checked.
   $docs = [Environment]::GetFolderPath("MyDocuments")
   $profiles = @(
