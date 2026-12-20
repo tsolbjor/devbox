@@ -208,7 +208,7 @@ $Config = @{
 
   # Windows system settings
   EnableLongPaths        = $true   # removes 260-char path limit
-  EnableOpenSSHAgent     = $true   # allows SSH key forwarding across the WSL boundary
+  EnableOpenSSHAgent     = $true   # Windows' OpenSSH agent, for Windows-side git. It does not reach into WSL, which runs its own (ADR 0022)
   ExcludeWslFromDefender = $true   # excludes WSL vhdx from real-time scanning
   SudoMode               = "forceNewWindow"  # enable Windows sudo (24H2+) if off: forceNewWindow | disableInput |
                                              # normal (inline). An already-enabled mode is kept. $null = leave alone

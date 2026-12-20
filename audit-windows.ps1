@@ -540,7 +540,9 @@ if ($Config.CheckNpmGlobals -and $setup.InstallNode) {
 }
 
 # ---------- npm globals ----------
-if ($Config.CheckNpmGlobals) {
+# Only while setup provides host Node (InstallNode, off by default since ADR 0021):
+# otherwise setup's globals are not expected, and a host Node someone keeps is theirs.
+if ($Config.CheckNpmGlobals -and $setup.InstallNode) {
   Write-Section "npm -g globals"
   if (-not (Test-Command "npm")) {
     Report-Warn "npm not on PATH — skipping npm global drift."

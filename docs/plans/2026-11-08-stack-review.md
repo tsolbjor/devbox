@@ -110,9 +110,15 @@ These block or shape other items. All five were decided on 2026-12-20, each with
       Azure's. Tools are always named in full (`aqua:Azure/kubelogin`).
     - **Tests:** CI container job (WSL) clean: the rerun is quiet, and the audit is
       clean before and after update. An old-setup-to-new migration run is clean too.
-  - [ ] **Phase B: kubectl, helm, OpenTofu, gh and eza** off their apt repos onto mise,
-    with an apt purge migration. kubectl's pin becomes a mise version prefix (`1.37`),
-    which also settles B5 for good.
+  - [x] **Phase B (2026-12-20): kubectl, helm, OpenTofu, gh and eza**, off five apt
+    repos and onto mise.
+    - **Migration:** `LEGACY_APT_TOOLS` purges each apt package and removes its source
+      and keyring once mise provides the tool. The audit reports any that are left.
+    - **kubectl:** the pin is a mise prefix (`1.37`), and a setup rerun moves it, which
+      reverses ADR 0011's kubectl point
+      ([ADR 0025](../adr/0025-kubectl-follows-its-pin-through-mise.md)). `--pins` now
+      handles Node only.
+    - **B5:** settled for good, since the shims come first on PATH.
   - [ ] **Phase C: Node from fnm to mise**, which supersedes ADR 0004.
   - [ ] **Phase D: Windows** (with A3).
 - [ ] **A2. Turn update into setup with an upgrade mode, not a second script.** Setup's
@@ -213,6 +219,17 @@ These block or shape other items. All five were decided on 2026-12-20, each with
 ### Medium
 
 - [ ] **B6. SSH has no agent on WSL, and the Windows agent isn't used by Git (D3).**
+  **Ubuntu done 2026-12-20:**
+  - **Key:** made with a passphrase, and only in a terminal. An empty passphrase is
+    offered `ssh-keygen -p`.
+  - **Agent:** a `devbox-ssh-agent.service` user unit, with the rc pointing
+    `SSH_AUTH_SOCK` at it unless the session has an agent.
+  - **Git:** a `key::` signing key, plus an `allowed_signers` file so your own
+    signatures verify.
+  - **Audit:** checks the key form, that an agent answers, the key loaded (info) and
+    the passphrase (info).
+  - **Still open on Windows:** `core.sshCommand`, `gpg.ssh.program`, and the `key::`
+    form.
   - **WSL:** the key is made with `-N ""` (`setup-ubuntu.sh:362-372`). It is used for
     login and, by default, for signing: `ensure_git_signing` at `:2223-2231` sets
     `GIT_SIGN_COMMITS=true`. No agent, `SSH_AUTH_SOCK` or keychain is set up anywhere.
@@ -489,7 +506,8 @@ CLI, uv, atuin, Claude Code (native installer), pwsh 7, VS Code, PowerToys, 1Pas
    per-user script, and mise for the CLI tools (A1, A3, W5, F7, B8's helper).
 7. **Windows Terminal as the default** (T1, ADR 0023). It can go in with step 6's
    per-user script.
-8. **SSH and signing** (B6, F5, ADR 0022).
+8. **SSH and signing** (B6, F5, ADR 0022). Ubuntu done 2026-12-20; Windows goes with
+   step 6.
 9. Everything else as it comes up.
 
 ## 5. Done

@@ -382,6 +382,36 @@ if [[ "$CHECK_CONFIG" == "true" ]]; then
     fi
   fi
 
+  # Commit signing (ADR 0022): the key itself in user.signingkey (key::, so a dev
+  # container's forwarded agent can sign too), and an agent to sign through.
+  if command -v git >/dev/null 2>&1 && grep -qE '^GIT_SIGN_COMMITS="\$\{GIT_SIGN_COMMITS:-true\}"' "$SETUP"; then
+    ssh_key="${SSH_KEY_PATH:-$HOME/.ssh/id_ed25519}"   # setup-ubuntu.sh's default
+    if [[ ! -f "$ssh_key.pub" ]]; then
+      report_info "No SSH key at $ssh_key — commits are not signed. bash setup-ubuntu.sh in a terminal creates one (with a passphrase)."
+    else
+      want_sk="key::$(awk '{print $1" "$2}' "$ssh_key.pub")"
+      have_sk=$(git config --global --get user.signingkey 2>/dev/null || true)
+      if [[ "$have_sk" != "$want_sk" ]]; then
+        report_drift "git user.signingkey is '${have_sk:-unset}', not the key itself (key::…) — signing fails in a dev container, where that path does not exist" \
+          "fix: bash setup-ubuntu.sh"
+      fi
+      if [[ "$(git config --global --get commit.gpgsign 2>/dev/null)" != "true" ]]; then
+        report_drift "git commit.gpgsign is not true — commits go out unsigned." "fix: bash setup-ubuntu.sh"
+      fi
+      agent_sock="${SSH_AUTH_SOCK:-${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/devbox-ssh-agent.socket}"
+      agent_keys=$(SSH_AUTH_SOCK="$agent_sock" ssh-add -L 2>/dev/null) && agent_rc=0 || agent_rc=$?
+      if (( agent_rc == 2 )); then
+        report_drift "No ssh-agent answers at $agent_sock — signed commits fail." \
+          "fix: bash setup-ubuntu.sh   (starts devbox-ssh-agent.service; needs systemd in WSL)"
+      elif ! grep -qF "$(awk '{print $2}' "$ssh_key.pub")" <<<"$agent_keys"; then
+        report_info "The signing key is not loaded in the agent: run ssh-add once per sign-in, or the next signed commit fails."
+      fi
+      if ssh-keygen -y -P "" -f "$ssh_key" >/dev/null 2>&1; then
+        report_info "$ssh_key has no passphrase — bash setup-ubuntu.sh offers to add one (or: ssh-keygen -p -f $ssh_key)."
+      fi
+    fi
+  fi
+
   # azd signs in through az, so it follows the folder's AZURE_CONFIG_DIR like az does.
   if grep -qE '^AZD_USE_AZ_CLI_AUTH="\$\{AZD_USE_AZ_CLI_AUTH:-true\}"' "$SETUP" && command -v azd >/dev/null 2>&1; then
     azd_cli_auth=$(azd config get auth.useAzCliAuth 2>/dev/null | tr -d '"[:space:]' || true)
