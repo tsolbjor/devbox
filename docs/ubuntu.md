@@ -56,8 +56,14 @@ Commits and tags are SSH-signed with `~/.ssh/id_ed25519`
 - **GitHub:** add the public key under Settings → SSH and GPG keys → *New SSH key*,
   with key type **Signing Key**. That gives the Verified badge. An authentication key
   is not needed, because git logs in over HTTPS.
-- **Once per sign-in:** load the key into the agent with `ssh-add`. Git signs only
-  through the agent, so until then a signed commit fails with an agent error.
+- **Once per WSL start:** the key has to be in the agent. The first signed commit
+  in a terminal asks for the passphrase and loads it; `ssh-add` does the same up
+  front. Tools that commit without a terminal (T3 Code's agents, scripts) cannot
+  ask, so until then their commits fail with *devbox: your signing key is not
+  loaded in the agent — run ssh-add*. They find the agent on their own through
+  git's signing wrapper, `~/.config/devbox/ssh-sign`, even though they never read
+  your shell config. A move to Windows' ssh-agent, which keeps the key across
+  restarts, is planned.
 - **Dev containers:** VS Code forwards the agent into the container. `user.signingkey`
   holds the key itself (`key::ssh-ed25519 …`), not a path, so signing works there as
   well.

@@ -235,8 +235,20 @@ These block or shape other items. All five were decided on 2026-12-20, each with
     signatures verify.
   - **Audit:** checks the key form, that an agent answers, the key loaded (info) and
     the passphrase (info).
+  - **Tools without a shell:** git's `gpg.ssh.program` is a generated wrapper
+    (`~/.config/devbox/ssh-sign`). It finds the agent for the T3 Code server and its
+    agents, which Windows starts without the rc, and in a terminal it loads the key
+    on first use. It is set through an include file, so dev containers skip it.
   - **Still open on Windows:** `core.sshCommand`, `gpg.ssh.program`, and the `key::`
     form.
+  - **Next, with step 6 (decided 2026-12-20):** sign in WSL through Windows' OpenSSH
+    agent, over a relay, instead of the agent inside WSL.
+    - **Why:** that agent keeps the key across reboots, so one `ssh-add` lasts.
+      Today every WSL restart empties the WSL agent, and T3's agents cannot commit
+      until someone runs `ssh-add`.
+    - **Needs:** a new ADR that supersedes ADR 0022's WSL-agent point, a choice of
+      relay (`wsl2-ssh-agent` or similar: check its upkeep and how it installs), and
+      a test on a real machine. Native Ubuntu keeps the systemd agent.
   - **WSL:** the key is made with `-N ""` (`setup-ubuntu.sh:362-372`). It is used for
     login and, by default, for signing: `ensure_git_signing` at `:2223-2231` sets
     `GIT_SIGN_COMMITS=true`. No agent, `SSH_AUTH_SOCK` or keychain is set up anywhere.
@@ -513,8 +525,8 @@ CLI, uv, atuin, Claude Code (native installer), pwsh 7, VS Code, PowerToys, 1Pas
    per-user script, and mise for the CLI tools (A1, A3, W5, F7, B8's helper).
 7. **Windows Terminal as the default** (T1, ADR 0023). It can go in with step 6's
    per-user script.
-8. **SSH and signing** (B6, F5, ADR 0022). Ubuntu done 2026-12-20; Windows goes with
-   step 6.
+8. **SSH and signing** (B6, F5, ADR 0022). Ubuntu done 2026-12-20. Windows, and WSL
+   signing through the Windows agent, go with step 6.
 9. Everything else as it comes up.
 
 ## 5. Done

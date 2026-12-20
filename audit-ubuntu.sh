@@ -392,6 +392,17 @@ if [[ "$CHECK_CONFIG" == "true" ]]; then
         report_drift "git user.signingkey is '${have_sk:-unset}', not the key itself (key::…) — signing fails in a dev container, where that path does not exist" \
           "fix: bash setup-ubuntu.sh"
       fi
+      # The wrapper that finds the agent for programs that skip the rc (the T3 Code
+      # server and its agents), and the include file that points git at it.
+      for gen in ssh-sign gitconfig; do
+        if [[ "$(cat "$HOME/.config/devbox/$gen" 2>/dev/null)" != "$(bash "$SETUP" --render-$gen 2>/dev/null)" ]]; then
+          report_drift "~/.config/devbox/$gen missing or not what setup-ubuntu.sh generates — commits from tools started outside a shell (T3 Code) may fail to sign" \
+            "fix: bash setup-ubuntu.sh"
+        fi
+      done
+      if [[ $'\n'"$(git config --global --get-all include.path 2>/dev/null)"$'\n' != *$'\n'"$HOME/.config/devbox/gitconfig"$'\n'* ]]; then
+        report_drift "~/.gitconfig does not include ~/.config/devbox/gitconfig (git's signing wrapper)" "fix: bash setup-ubuntu.sh"
+      fi
       if [[ "$(git config --global --get commit.gpgsign 2>/dev/null)" != "true" ]]; then
         report_drift "git commit.gpgsign is not true — commits go out unsigned." "fix: bash setup-ubuntu.sh"
       fi
