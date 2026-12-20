@@ -50,7 +50,7 @@ ensure_thing() {
 - Function names: `PascalCase` verb-noun — `Ensure-WSL`, `Install-WingetPackage`, `Get-SystemResources`
 - Config: top-level `$Config` hashtable; `$null` values are resolved at runtime (e.g. WSL memory auto-detects to 75% of system RAM)
 - Output: `Write-Host` with `-ForegroundColor Green` (✓), `Cyan` (→), `Write-Warning` (⚠)
-- Target PowerShell 5.1 compatibility — avoid PS7-only syntax (`??`, `?:`)
+- Target pwsh 7.4+: every script but `bootstrap-windows.ps1` starts with `#Requires -Version 7.4`, so PS7 syntax (`??`, `?:`, `` `e ``) is fine there. `bootstrap-windows.ps1` alone stays Windows PowerShell 5.1–compatible and pure ASCII ([ADR 0027](adr/0027-pwsh-7-required.md))
 
 ```powershell
 function Ensure-Thing {
@@ -67,7 +67,7 @@ function Ensure-Thing {
 
 ## Testing
 
-CI runs on every push and pull request, and weekly on a schedule, because upstream releases break things without any commit here: shellcheck and PSScriptAnalyzer, a check that every `.ps1` loads under Windows PowerShell 5.1, a check of the version pins against endoflife.date (`.github/ci/check-pins.sh`), and `setup-ubuntu.sh` twice in a blank `ubuntu:24.04` container — the second run must produce only `✓` lines — followed by `audit-ubuntu.sh`, which must find no drift, then `update-ubuntu.sh`, which must finish without a failed step, and the audit again. Run the Ubuntu job locally with:
+CI runs on every push and pull request, and weekly on a schedule, because upstream releases break things without any commit here: shellcheck and PSScriptAnalyzer, a check under Windows PowerShell 5.1 that the bootstrap loads and every other `.ps1` refuses to run there (`#Requires`), a check of the version pins against endoflife.date (`.github/ci/check-pins.sh`), and `setup-ubuntu.sh` twice in a blank `ubuntu:24.04` container — the second run must produce only `✓` lines — followed by `audit-ubuntu.sh`, which must find no drift, then `update-ubuntu.sh`, which must finish without a failed step, and the audit again. Run the Ubuntu job locally with:
 
 ```bash
 docker run --rm -v "$PWD:/src:ro" ubuntu:24.04 bash /src/.github/ci/ubuntu-idempotency.sh
@@ -75,7 +75,7 @@ docker run --rm -v "$PWD:/src:ro" ubuntu:24.04 bash /src/.github/ci/ubuntu-idemp
 
 The Windows script has no end-to-end CI (winget, WSL and Rancher Desktop don't run on a hosted runner). Run it on a clean machine, then again — the second run should produce only `✓` lines. Save `.ps1` files as UTF-8 with a BOM (`bootstrap-windows.ps1`: pure ASCII) — see [CLAUDE.md](../CLAUDE.md) and [ADR 0012](adr/0012-powershell-utf8-bom.md).
 
-For the Windows script, the Rancher Desktop function requires that app to have been launched at least once before its settings file exists. WezTerm needs no prior launch — the script writes a managed `~/.wezterm.lua` directly.
+For the Windows script, the Rancher Desktop function requires that app to have been launched at least once before its settings file exists.
 
 ## Submitting changes
 

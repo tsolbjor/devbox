@@ -1,4 +1,5 @@
-﻿# =========================
+﻿#Requires -Version 7.4
+# =========================
 # PARAMETERS (edit these)
 # =========================
 #
@@ -31,7 +32,7 @@ $Config = @{
   CheckVSCodeExts  = $true   # code --list-extensions vs $Config.VSCodeExtensions
   CheckNpmGlobals  = $true   # npm -g globals vs the ones setup installs
   CheckDotnet      = $true   # .NET SDKs left behind: replaced feature bands/patches, out-of-support majors
-  CheckConfigFiles = $true   # WezTerm, PowerShell profiles, .wslconfig, cache env vars, git
+  CheckConfigFiles = $true   # Nerd Font, Windows Terminal, PowerShell profiles, .wslconfig, cache env vars, git
   CheckStartup     = $true   # devbox-managed startup (Dev Drive task, ssh-agent) + autostart inventory
 
   # Microsoft's support calendar per .NET major, read by the .NET SDKs section
@@ -343,7 +344,7 @@ if ($Config.CheckApps) {
     foreach ($id in $gatedOff.Keys) { [void]$expected.Remove($id) }
     # Setup installs the Nerd Font from its release zip, so winget never lists it;
     # "Managed config" checks the font face instead.
-    if ($setup.WezTermConfig.FontDownloadUrl) { [void]$expected.Remove($setup.WezTermConfig.FontPackageId) }
+    if ($setup.NerdFont -and $setup.NerdFont.DownloadUrl) { [void]$expected.Remove($setup.NerdFont.PackageId) }
 
     $tmp = Join-Path $env:TEMP "devbox-winget-export.json"
     winget export -o $tmp --accept-source-agreements --disable-interactivity 2>$null | Out-Null
@@ -707,71 +708,108 @@ if ($Config.CheckDotnet) {
 if ($Config.CheckConfigFiles) {
   Write-Section "Managed config"
 
-  # WezTerm — managed file; check the header is intact and key values still match $Config.
-  $wt = $setup.WezTermConfig
-  $wtPath = Join-Path $env:USERPROFILE ".wezterm.lua"
-  if ($wt.Configure) {
-    if (-not (Test-Path $wtPath)) {
-      Report-Drift "~/.wezterm.lua missing." @("fix: .\setup-windows.ps1")
-    } else {
-      $lua = Get-Content $wtPath -Raw
-      if ($lua -notmatch 'Managed by devbox') {
-        Report-Drift "~/.wezterm.lua has no devbox header — hand-replaced." @(
-          "fix: .\setup-windows.ps1 (overwrites)",
-          "keep edits: port them into the WezTermConfig block in setup-windows.ps1"
-        )
-      } else {
-        $checks = @(
-          @{ Name = "font_size";    Want = "$($wt.FontSize)";     Pattern = "config.font_size\s*=\s*$($wt.FontSize)\b" },
-          @{ Name = "color_scheme"; Want = $wt.ColorScheme;       Pattern = "color_scheme\s*=\s*'$([regex]::Escape($wt.ColorScheme))'" },
-          @{ Name = "cursor";       Want = $wt.CursorStyle;       Pattern = "default_cursor_style\s*=\s*'$([regex]::Escape($wt.CursorStyle))'" },
-          @{ Name = "audible_bell"; Want = $wt.AudibleBell;       Pattern = "audible_bell\s*=\s*'$([regex]::Escape($wt.AudibleBell))'" },
-          @{ Name = "scrollback";   Want = "$($wt.ScrollbackLines)"; Pattern = "scrollback_lines\s*=\s*$($wt.ScrollbackLines)\b" },
-          @{ Name = "tab_max_width"; Want = "$($wt.TabMaxWidth)";   Pattern = "tab_max_width\s*=\s*$($wt.TabMaxWidth)\b" }
-        )
-        if ($wt.TabTitleShowCwd) {
-          $checks += @{ Name = "tab title cwd"; Want = "cwd"; Pattern = "format-tab-title" }
-        }
-        # Not $Config-derived, so the loop above would never notice these going
-        # stale on a machine whose .wezterm.lua predates them. Markers only —
-        # enough to tell "regenerated since" from "written by an older setup".
-        if ($setup.InstallPowerShell7) {
-          $checks += @{ Name = "default_prog=pwsh"; Want = "pwsh"; Pattern = "config\.default_prog\s*=\s*\{\s*'pwsh\.exe'" }
-        }
-        $checks += @{ Name = "directional splits"; Want = "SplitPane"; Pattern = "SplitPane\s*\{\s*direction\s*=\s*'Left'" }
-        $checks += @{ Name = "dev layout"; Want = "Ctrl+Shift+3"; Pattern = "action_callback\(dev_layout\)" }
-        $checks += @{ Name = "dev layout agent"; Want = $wt.DevLayoutAgent; Pattern = "agent:send_text\('$([regex]::Escape($wt.DevLayoutAgent))" }
-        $checks += @{ Name = "dev layout files"; Want = $wt.DevLayoutFiles; Pattern = "files:send_text\('$([regex]::Escape($wt.DevLayoutFiles))" }
-
-        $bad = @($checks | Where-Object { $lua -notmatch $_.Pattern })
-        if ($bad) {
-          Report-Drift "~/.wezterm.lua drifted from `$Config: $(( $bad | ForEach-Object { $_.Name }) -join ', ')" @(
-            "fix: .\setup-windows.ps1 (regenerates the file)"
-          )
-        } else { Report-Ok "~/.wezterm.lua matches setup." }
-      }
+  # The Nerd Font comes from a zip, not winget, so look for its face among the
+  # registered fonts ("JetBrainsMono NFM Regular (TrueType)", machine or per-user).
+  $nf = $setup.NerdFont
+  if ($nf -and $nf.DownloadUrl -and $setup.Fonts -contains $nf.PackageId) {
+    $fontNames = @("HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts",
+                   "HKCU:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts") | ForEach-Object {
+      $fontKey = Get-Item -LiteralPath $_ -ErrorAction SilentlyContinue
+      if ($fontKey) { $fontKey.GetValueNames() }
     }
-
-    # The Nerd Font comes from a zip, not winget, so look for its face among the
-    # registered fonts ("JetBrainsMono NFM Regular (TrueType)", machine or per-user).
-    if ($wt.FontDownloadUrl) {
-      $fontNames = @("HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts",
-                     "HKCU:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts") | ForEach-Object {
-        $fontKey = Get-Item -LiteralPath $_ -ErrorAction SilentlyContinue
-        if ($fontKey) { $fontKey.GetValueNames() }
-      }
-      $faces = @($wt.FontFace) + @($wt.FontFaceCandidates) | Where-Object { $_ } | Select-Object -Unique
-      $found = $faces | Where-Object { $face = $_; $fontNames | Where-Object { $_ -like "$face *" } } | Select-Object -First 1
-      if ($found) { Report-Ok "Nerd Font installed: $found." }
-      else { Report-Drift "No Nerd Font face installed ($($faces -join ', '))." @("fix: .\setup-windows.ps1") }
-    }
+    $faces = @($nf.FaceCandidates) | Where-Object { $_ } | Select-Object -Unique
+    $found = $faces | Where-Object { $face = $_; $fontNames | Where-Object { $_ -like "$face *" } } | Select-Object -First 1
+    if ($found) { Report-Ok "Nerd Font installed: $found." }
+    else { Report-Drift "No Nerd Font face installed ($($faces -join ', '))." @("fix: .\setup-windows.ps1") }
   }
 
-  # PowerShell profiles — Starship init + PSReadLine/PSFzf managed block.
+  # Windows Terminal — the keys Ensure-WindowsTerminalSettings merges into each
+  # settings.json (same paths as Get-WindowsTerminalSettingsPaths in setup).
+  $wtc = $setup.WindowsTerminal
+  if ($wtc -and $wtc.Configure) {
+    $wtPaths = @(
+      (Join-Path $env:LOCALAPPDATA "Packages\Microsoft.WindowsTerminal_8wekyb3d8bbwe\LocalState\settings.json"),
+      (Join-Path $env:LOCALAPPDATA "Packages\Microsoft.WindowsTerminalPreview_8wekyb3d8bbwe\LocalState\settings.json"),
+      (Join-Path $env:LOCALAPPDATA "Microsoft\Windows Terminal\settings.json")
+    ) | Where-Object { Test-Path $_ }
+    if (-not $wtPaths) {
+      Report-Info "Windows Terminal settings.json not found (never launched); setup configures it after the first launch."
+    }
+    foreach ($wtPath in $wtPaths) {
+      try { $wts = Get-Content $wtPath -Raw | ConvertFrom-Json } catch {
+        Report-Drift "Could not parse $wtPath ($($_.Exception.Message))." @("check: open it from Windows Terminal's Settings → Open JSON file")
+        continue
+      }
+      # Strict mode throws on a missing property, so walk with PSObject.Properties.
+      $get = {
+        param($obj, [string[]]$path)
+        foreach ($k in $path) {
+          if ($null -eq $obj) { return $null }
+          $prop = $obj.PSObject.Properties[$k]
+          $obj = if ($prop) { $prop.Value } else { $null }
+        }
+        $obj
+      }
+      $bad = @()
+      $face = & $get $wts @("profiles", "defaults", "font", "face")
+      $okFaces = if ($wtc.FontFace) { @($wtc.FontFace) } else { @($setup.NerdFont.FaceCandidates) }
+      if ($okFaces -notcontains $face) { $bad += "font.face=$face (want $($okFaces[0]))" }
+      $keys = @(
+        @{ Path = @("font", "size"); Want = $wtc.FontSize }
+        @{ Path = @("colorScheme");  Want = $wtc.ColorScheme }
+        @{ Path = @("cursorShape");  Want = $wtc.CursorShape }
+        @{ Path = @("bellStyle");    Want = $wtc.BellStyle }
+        @{ Path = @("historySize");  Want = $wtc.HistorySize }
+      )
+      foreach ($k in $keys) {
+        if ($null -eq $k.Want) { continue }
+        $have = & $get $wts (@("profiles", "defaults") + $k.Path)
+        if ("$have" -cne "$($k.Want)") { $bad += "$($k.Path -join '.')=$have (want $($k.Want))" }
+      }
+      if ($wtc.DefaultProfileWsl) {
+        $defGuid = & $get $wts @("defaultProfile")
+        $defProfile = @(& $get $wts @("profiles", "list")) | Where-Object { $_ -and $_.PSObject.Properties["guid"] -and $_.guid -eq $defGuid } | Select-Object -First 1
+        $defName = if ($defProfile -and $defProfile.PSObject.Properties["name"]) { $defProfile.name } else { $defGuid }
+        if ($defName -ne $setup.UbuntuDistroName) { $bad += "defaultProfile=$defName (want $($setup.UbuntuDistroName))" }
+      }
+      # The pinned profiles (WSL, then pwsh): first in newTabMenu and, with
+      # StartupTabs, the startup tabs. Profiles not generated yet are skipped, as in setup.
+      $wtList = @(& $get $wts @("profiles", "list")) | Where-Object { $_ -and $_.PSObject.Properties["name"] -and $_.PSObject.Properties["guid"] }
+      $pinned = @()
+      $pinNames = @()
+      if ($wtc.DefaultProfileWsl) { $pinNames += $setup.UbuntuDistroName }
+      if ($wtc.PwshProfile) { $pinNames += $wtc.PwshProfile }
+      foreach ($n in $pinNames) {
+        $p = $wtList | Where-Object { $_.name -eq $n -and -not ($_.PSObject.Properties["hidden"] -and $_.hidden) } | Select-Object -First 1
+        if ($p) { $pinned += $p }
+      }
+      if ($wtc.PwshProfile -and $pinned) {
+        $menu = @(& $get $wts @("newTabMenu")) | Where-Object { $_ }
+        for ($i = 0; $i -lt $pinned.Count; $i++) {
+          $e = if ($i -lt $menu.Count) { $menu[$i] } else { $null }
+          $ok = $e -and $e.PSObject.Properties["type"] -and $e.type -eq "profile" -and
+                $e.PSObject.Properties["profile"] -and @($pinned[$i].guid, $pinned[$i].name) -contains $e.profile
+          if (-not $ok) { $bad += "newTabMenu does not start with $(($pinned | ForEach-Object name) -join ', ')"; break }
+        }
+      }
+      if ($wtc.StartupTabs -and $pinned.Count -ge 2) {
+        $wantActions = (@($pinned | ForEach-Object { "new-tab -p `"$($_.guid)`"" }) + "focus-tab -t 0") -join " ; "
+        $haveActions = & $get $wts @("startupActions")
+        if ("$haveActions" -cne $wantActions) { $bad += "startupActions=$haveActions (want tabs $(($pinned | ForEach-Object name) -join ' + '))" }
+      }
+      if ($bad) {
+        Report-Drift "Windows Terminal settings drifted ($wtPath): $($bad -join '; ')" @(
+          "fix: .\setup-windows.ps1 (merges these keys, keeps the rest)",
+          "keep yours: change the WindowsTerminal block in setup-windows.ps1 (`$null leaves a key alone)"
+        )
+      } else { Report-Ok "Windows Terminal settings match setup." }
+    }
+  }
+  # PowerShell profile — Starship init + the managed blocks. pwsh 7 only (ADR 0027):
+  # blocks left in the Windows PowerShell 5.1 profile are no longer checked.
   $docs = [Environment]::GetFolderPath("MyDocuments")
   $profiles = @(
     @{ Name = "PS7"; Path = Join-Path $docs "PowerShell\Microsoft.PowerShell_profile.ps1" }
-    @{ Name = "PS5"; Path = Join-Path $docs "WindowsPowerShell\Microsoft.PowerShell_profile.ps1" }
   )
   foreach ($p in $profiles) {
     $content = if (Test-Path $p.Path) { Get-Content $p.Path -Raw } else { "" }

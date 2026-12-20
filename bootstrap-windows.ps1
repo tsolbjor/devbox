@@ -9,9 +9,12 @@
 #   3. A Dev Drive at D:            - created as a VHDX (ReFS, trusted) if absent
 #   4. This repo cloned to D:\code  - so setup-windows.ps1 is on disk to run
 #   5. Windows sudo enabled         - so later runs need no "Run as administrator" window
+#   6. PowerShell 7 (pwsh)          - winget-installed if missing; the other scripts
+#                                     require it (ADR 0027)
 #
-# It intentionally does NOT install apps or touch WSL - that's setup-windows.ps1's job.
-# Run this once on a fresh machine, then run .\setup-windows.ps1 from the cloned folder.
+# Apart from pwsh it installs no apps and leaves WSL alone - that's setup-windows.ps1's job.
+# This is the one script that runs in Windows PowerShell 5.1, the only PowerShell a
+# blank PC has. Run it once, then run .\setup-windows.ps1 from pwsh in the cloned folder.
 
 $Config = @{
   # Dev Drive (backed by an expandable VHDX file - needs no unallocated disk space)
@@ -106,6 +109,20 @@ function Ensure-Git {
   if (-not (Test-Command "git")) {
     throw "Git was installed but is still not on PATH. Open a new terminal and rerun this script."
   }
+}
+
+# pwsh 7: every script but this one starts with #Requires -Version 7.4.
+function Ensure-PowerShell7 {
+  if (Test-Command "pwsh") {
+    Write-Host "$OK PowerShell 7 already installed" -ForegroundColor Green
+    return
+  }
+  Write-Host "$GO Installing PowerShell 7" -ForegroundColor Cyan
+  winget install --id Microsoft.PowerShell -e --silent --accept-package-agreements --accept-source-agreements
+  if ($LASTEXITCODE -ne 0) {
+    throw ("winget could not install PowerShell 7 (exit 0x{0:X8}). Run 'winget install --id Microsoft.PowerShell -e' to see why, then rerun this script." -f $LASTEXITCODE)
+  }
+  Update-SessionPath
 }
 
 # Windows' own sudo, so setup/update can later run elevated from a normal terminal.
@@ -255,12 +272,14 @@ function Ensure-Repo {
 Assert-Admin
 Ensure-Winget
 Ensure-Git
+Ensure-PowerShell7
 if ($Config.SudoMode) { Ensure-Sudo -Mode $Config.SudoMode }
 Ensure-DevDrive -Spec $Config.DevDrive
 $repoPath = Ensure-Repo -Spec $Config.Repo
 
 Write-Host ""
 Write-Host "Bootstrap complete." -ForegroundColor Green
-Write-Host "Next step - run the full setup as Administrator:" -ForegroundColor Yellow
+Write-Host "Next step - run the full setup from PowerShell 7 as Administrator:" -ForegroundColor Yellow
+Write-Host "    pwsh" -ForegroundColor White
 Write-Host "    Set-Location `"$repoPath`"" -ForegroundColor White
 Write-Host "    .\setup-windows.ps1" -ForegroundColor White

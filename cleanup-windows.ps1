@@ -1,4 +1,5 @@
-﻿# Frees space on C: without touching what an app needs to run: caches the Dev
+﻿#Requires -Version 7.4
+# Frees space on C: without touching what an app needs to run: caches the Dev
 # Drive relocation left behind and superseded Windows components, which come
 # back by themselves or are not needed. Each item shows its size and asks first.
 # What cannot come back is opt-in: -RecycleBin, and -TempFiles (apps keep

@@ -1,92 +1,39 @@
 # Terminal cheatsheet
 
-Quick reference for the terminal this devbox sets up: **WezTerm** + **Starship** and the
+Quick reference for the terminal this devbox sets up: **Windows Terminal** + **Starship** and the
 CLI addons. Keys marked **(custom)** are configured by these scripts; the rest are the
 tool's own defaults.
 
-> Where things live: WezTerm → `~/.wezterm.lua` · Starship → `~/.config/starship.toml`
+> Where things live: Starship → `~/.config/starship.toml`
 > (one on Windows, one inside WSL). See [Configs & how to change defaults](#configs--how-to-change-defaults).
 
 ---
 
-## WezTerm
+## Windows Terminal
 
-### Quick shell switching **(custom)**
-
-The `+` button dropdown in the tab bar lists these, and the keys spawn them directly:
-
-| Key | Opens |
-|---|---|
-| `Ctrl+Shift+1` | **pwsh** (starts in `D:\code`) |
-| `Ctrl+Shift+2` | **Ubuntu** (WSL) |
-| `Ctrl+Shift+L` | **Launcher menu** (pick any of the above) |
-| `Ctrl+Shift+3` | **Dev layout** — new tab in the current pane's shell and folder: Claude Code left, yazi top right, a shell bottom right |
-
-New tabs/windows open **Ubuntu** by default (that's the default domain).
-
-The dev layout types `claude` and `yazi` into ordinary shells, so quitting either leaves
-a shell in that pane. Start it from the folder you want — it follows the pane you're in,
-Ubuntu or pwsh. Change the commands with `DevLayoutAgent` / `DevLayoutFiles` in the
-`WezTermConfig` block of `setup-windows.ps1`.
-
-### Tabs & windows
+Windows 11 ships Windows Terminal, so devbox installs nothing. `setup-windows.ps1` sets
+its font (**JetBrainsMono NFM** 12pt, which Starship's icons need), the One Half Dark
+scheme, a bar cursor, no bell, 30 000 lines of scrollback, and Ubuntu as the tab that
+opens by default. Everything else, including these keys, is the stock behaviour below.
 
 | Key | Action |
 |---|---|
-| `Ctrl+Shift+T` | New tab |
-| `Ctrl+Shift+W` | Close tab |
+| `Ctrl+Shift+T` | New tab (default profile) |
+| `Ctrl+Shift+1` … `9` | New tab with profile 1 … 9 (pwsh, Ubuntu, … in the `⌄` menu's order) |
+| `Ctrl+Shift+Space` | Open the new-tab dropdown |
+| `Ctrl+Shift+D` | Duplicate the tab |
+| `Ctrl+Shift+W` | Close the pane |
 | `Ctrl+Tab` / `Ctrl+Shift+Tab` | Next / previous tab |
 | `Ctrl+Shift+N` | New window |
-| `Alt+Enter` | Toggle full screen |
-
-### Copy / paste / scroll / search
-
-| Key | Action |
-|---|---|
+| `Alt+Shift+D` | Split the pane (direction picked automatically) |
+| `Alt+Shift++` / `Alt+Shift+-` | Split right / down |
+| `Alt+←/→/↑/↓` | Move focus between panes |
 | `Ctrl+Shift+C` / `Ctrl+Shift+V` | Copy / paste |
-| Mouse drag | Select (auto-copies on release) |
-| `Shift+PageUp` / `Shift+PageDown` | Scroll history (30 000 lines kept) |
 | `Ctrl+Shift+F` | Search scrollback |
-| `Ctrl+Shift+X` | Copy mode (select text with the keyboard; `v` start, `y` yank, `Esc` exit) |
-| `Ctrl+Shift+Space` | Quick-select (jump to URLs/paths/hashes on screen) |
-| `Ctrl+Shift+P` | **Command palette** — search every action by name |
+| `Ctrl+=` / `Ctrl+-` / `Ctrl+0` | Zoom font in / out / reset |
+| `Ctrl+Shift+P` | **Command palette**: every action by name, with its key |
+| `Alt+Enter` / `F11` | Full screen |
 
-> Forgot a key? `Ctrl+Shift+P` and start typing — the command palette shows the binding.
-
-### Font & appearance
-
-| Key | Action |
-|---|---|
-| `Ctrl+=` / `Ctrl+-` | Zoom font in / out |
-| `Ctrl+0` | Reset font size |
-
-Configured look: JetBrainsMono Nerd Font 12pt, `OneHalfDark` scheme, steady-bar cursor,
-bell off. The tab bar hides itself when only one tab is open.
-
-### Panes **(custom)**
-
-Tmux-style split panes:
-
-| Key | Action |
-|---|---|
-| `Ctrl+Shift+Alt+←/→/↑/↓` | Split in that direction |
-| `Ctrl+Shift+D` | Split **right** (alias for `Ctrl+Shift+Alt+→`) |
-| `Ctrl+Shift+E` | Split **down** (alias for `Ctrl+Shift+Alt+↓`) |
-| `Ctrl+Shift+←/→/↑/↓` | Move focus between panes |
-| `Ctrl+Shift+Z` | Zoom the active pane (toggle full-tab) |
-
-A split inherits the current pane's shell **and its directory** — splitting an Ubuntu
-pane gives another Ubuntu pane in the same folder, and a pwsh pane gives pwsh (not
-cmd: `default_prog` sets that). So there is no need for `wezterm cli split-pane
---cwd "$PWD"`; the keybinding does the same thing from either side of the WSL
-boundary. The cwd travels as OSC 7, emitted by the managed prompt blocks on both
-platforms. Close a pane by exiting its shell (`exit` / `Ctrl+D`).
-
-### Reloading config
-
-WezTerm **auto-reloads** `~/.wezterm.lua` on save — no restart needed. If a change is
-ignored, you likely have a Lua syntax error; run `wezterm` from a shell to see the error,
-or check the debug overlay.
 
 ---
 
@@ -209,7 +156,7 @@ Run `lazygit` inside a repo.
 | `p` / `P` | Pull / push |
 | `?` | Context help (per panel) · `q` quit |
 
-### PSReadLine predictions (Windows PowerShell)
+### PSReadLine predictions (pwsh)
 
 As you type, greyed-out suggestions appear from history + plugins (ListView).
 
@@ -280,9 +227,9 @@ starts a real zsh to check the values you actually end up with.
 
 | What | File | Note |
 |---|---|---|
-| WezTerm | `~/.wezterm.lua` (Windows home) | **Managed** — rewritten by `setup-windows.ps1`. For permanent changes edit the `WezTermConfig` block in that script, or accept that reruns overwrite hand edits. |
 | Starship | `~/.config/starship.toml` (Windows **and** WSL, separately) | Never overwritten once it exists. |
-| PowerShell profiles | `Documents\PowerShell\Microsoft.PowerShell_profile.ps1` (PS7) and `…\WindowsPowerShell\…` (PS5) | Starship init + the PSReadLine/PSFzf block live here. |
+| PowerShell profiles | `Documents\PowerShell\Microsoft.PowerShell_profile.ps1` (pwsh 7) | Starship init + the PSReadLine/PSFzf, tab-title and mise blocks live here. Windows PowerShell 5.1's profile is no longer managed; blocks an older setup wrote there stay until you delete them. |
+| Windows Terminal | its `settings.json` (under `%LOCALAPPDATA%\Packages\Microsoft.WindowsTerminal_…\LocalState`) | Setup merges only the keys in `$Config.WindowsTerminal` (font, scheme, cursor, bell, scrollback, default profile, Ubuntu + PowerShell pinned first in the new-tab menu, both opened as startup tabs) and keeps the rest. Change those in the script, or set one to `$null` (`PwshProfile`) / `$false` (`StartupTabs`) to manage it yourself in Settings. |
 | Shell config (WSL) | `~/.config/devbox/zshrc`, `~/.config/devbox/bashrc` | **Managed** — regenerated on every `setup-ubuntu.sh` run: starship, zoxide, fzf, oh-my-zsh and its plugins, mise's shims (CLI tools and Node), history/prediction settings, eza aliases, and on WSL `BROWSER` → `~/.config/devbox/browser` (Edge on Windows, for `az login`). Don't edit it; change the `render_devbox_*` functions in `setup-ubuntu.sh`, or override in your rc file. |
 | mise tools (WSL) | `~/.config/mise/conf.d/devbox.toml` | **Managed** — the CLI tools devbox installs through mise, regenerated on every `setup-ubuntu.sh` run. Your own tools go in `~/.config/mise/config.toml`. |
 | Shell rc (WSL) | `~/.bashrc`, `~/.zshrc` | **Yours.** Setup only keeps a `# --- devbox: loader ---` block here that sources the file above: lines above the block run before it, lines below run after it and win. Moving a machine from the old layout keeps a one-time `*.pre-devbox-config.bak`. |

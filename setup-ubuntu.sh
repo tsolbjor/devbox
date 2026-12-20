@@ -1452,7 +1452,7 @@ ZATUIN
 
   cat <<'ZCWD'
 
-# Report the cwd (OSC 7 — WezTerm uses it for tab titles and new-pane cwd) and the
+# Report the cwd (OSC 7 — terminals open new tabs and panes there) and the
 # tab title (OSC 0). oh-my-zsh's termsupport already does both when it is loaded.
 __devbox_term_cwd() {
   local leaf="${PWD##*/}"
@@ -1506,7 +1506,7 @@ BHIST
 
   cat <<'BCWD'
 
-# Report the cwd (OSC 7 — WezTerm uses it for tab titles and new-pane cwd) and the
+# Report the cwd (OSC 7 — terminals open new tabs and panes there) and the
 # tab title (OSC 0): starship replaces PS1, dropping the OSC 0 in Ubuntu's default.
 __devbox_term_cwd() {
   local leaf="${PWD##*/}"

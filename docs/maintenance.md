@@ -53,8 +53,8 @@ so they can't fall out of sync with what setup actually does.
 
 ```powershell
 # Windows: winget apps / VS Code extensions / npm globals not in (or missing
-# from) setup, .NET SDKs left behind, plus managed-config drift (WezTerm,
-# PowerShell profiles, .wslconfig, cache env vars, Git)
+# from) setup, .NET SDKs left behind, plus managed-config drift (Nerd Font,
+# Windows Terminal, PowerShell profiles, .wslconfig, cache env vars, Git)
 .\audit-windows.ps1
 ```
 

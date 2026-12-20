@@ -45,7 +45,7 @@ These block or shape other items. All five were decided on 2026-12-20, each with
 | D1 | Move the GitHub-release tools (and Node) onto mise? | A1, A2, T3, much of B5 / F7 / Low | Yes, on both platforms. Ubuntu goes first, Windows follows ([ADR 0020](../adr/0020-tools-via-mise-on-both-platforms.md)) |
 | D2 | What is the Windows host for? | A5, A3 scope | The terminal, GUI apps and the Azure CLIs. New machines get no Node, Aspire or Functions Core Tools; existing installs stay and the audit reports them ([ADR 0021](../adr/0021-windows-host-is-terminal-gui-and-azure-clis.md)) |
 | D3 | SSH: an agent with a passphrase, or signing only? | B6, F5 | HTTPS + GCM for authentication. The SSH key signs only, through an agent, with a `key::` signing key ([ADR 0022](../adr/0022-ssh-key-for-signing-only-through-an-agent.md)) |
-| D4 | Which terminal is the Windows default? | T1 | Windows Terminal by default, through a fragment plus merged settings. WezTerm becomes optional ([ADR 0023](../adr/0023-windows-terminal-default-wezterm-optional.md)) |
+| D4 | Which terminal is the Windows default? | T1 | Windows Terminal by default, through a fragment plus merged settings. WezTerm becomes optional ([ADR 0023](../adr/0023-windows-terminal-default-wezterm-optional.md)), then removed ([ADR 0026](../adr/0026-remove-wezterm.md)) |
 | D5 | What must a tool clear before it goes in? | F10, T7, new tools | The four-point bar, for new tools and trims. Existing tools are not re-reviewed in bulk ([ADR 0024](../adr/0024-bar-for-adding-a-tool.md)) |
 
 ## 1. Approach
@@ -292,7 +292,10 @@ These block or shape other items. All five were decided on 2026-12-20, each with
   The worst case was `npm install -g $g` (`:1684`), followed by an unconditional
   uninstall of nvm-windows (`:1686`). Fix for the rest: one `Invoke-Native` helper that throws on a non-zero
   `$LASTEXITCODE`, shared through A3's `common.ps1`.
-- [ ] **B10. `2>$null` on native commands under `Stop` can throw on 5.1.** Current
+- [x] **B10. `2>$null` on native commands under `Stop` can throw on 5.1.** Moot since
+  [ADR 0027](../adr/0027-pwsh-7-required.md): only the bootstrap runs in 5.1, and pwsh
+  7.2+ no longer turns redirected native stderr into errors. The `try`/EAP workarounds
+  below can go as their code is touched. Former
   sites:
   - setup: `:325`, `:620`, `:1231`, `:1253`, `:1406`, `:1418`, `:1497`, `:1693`,
     `:1720`, `:1741`.
@@ -382,17 +385,18 @@ These block or shape other items. All five were decided on 2026-12-20, each with
 - [ ] **The expandable VHDX never shrinks after files are deleted.**
   `cleanup-windows.ps1 -CompactDevDrive` now does it on demand, so only the docs need a
   pointer. Close this once documented.
-- [ ] **`winget upgrade --all` can upgrade the app running the script** (WezTerm, pwsh)
-  or a running Rancher Desktop (`update-windows.ps1:149`).
+- [ ] **`winget upgrade --all` can upgrade the app running the script** (pwsh)
+  or a running Rancher Desktop (`update-windows.ps1:149`). Since
+  [ADR 0027](../adr/0027-pwsh-7-required.md) update always runs in pwsh, so a pwsh
+  release always hits this.
 - [ ] **Dead code:** `Ensure-FontPackageRegistered` (`setup-windows.ps1:450`, no
   callers).
 - [ ] **`Get-SetupConfig` executes the `$Config` right-hand side**
   (`audit-windows.ps1:124`). Use `HashtableAst.SafeGetValue()`.
 - [ ] **Over-engineered for the value:**
   - The font machinery (`:375-575`, about 200 lines).
-  - The audit's 11 regex spot-checks of the WezTerm file (`audit-windows.ps1:696-716`).
-    A `-RenderConfig` diff, like Ubuntu's `--render-rc`, would be simpler and complete.
-    That depends on T1.
+  - ~~The audit's 11 regex spot-checks of the WezTerm file.~~ Gone with WezTerm
+    ([ADR 0026](../adr/0026-remove-wezterm.md)).
 - [ ] **BitLocker:** on an Intune-managed PC the VHDX-backed `D:` is an unencrypted
   fixed data volume, and may fail a policy that requires encrypting fixed drives
   (unverified; check with IT).
@@ -446,15 +450,16 @@ CLI, uv, atuin, Claude Code (native installer), pwsh 7, VS Code, PowerToys, 1Pas
   once (`zsh -i -c exit` with `zprof`). Act only if it is slow.
 
 **Decide:**
-- [ ] **T1. WezTerm is stale (D4).** The last stable release is 20240203 (February 2024).
+- [x] **T1. WezTerm is stale (D4).** The last stable release is 20240203 (February 2024).
   Only nightlies have come out since. `main` is still pushed, but in spare time, and
   forks have appeared. Ghostty 1.4 has no official Windows build. Decided:
-  [ADR 0023](../adr/0023-windows-terminal-default-wezterm-optional.md). Still to
-  implement:
-  - Write a rendered fragment under `Fragments\devbox\`, and merge the default profile
-    and font keys into `settings.json`.
-  - Add `$Config.InstallWezTerm`, default `$false`. Existing installs stay.
-  - Audit the fragment with a render diff. Check WezTerm only when it is enabled.
+  [ADR 0023](../adr/0023-windows-terminal-default-wezterm-optional.md), then
+  [ADR 0026](../adr/0026-remove-wezterm.md). Done:
+  - [x] WezTerm removed instead of made optional. Existing installs stay.
+  - [x] The default profile and font (plus scheme, cursor, bell, scrollback) merged
+    into Windows Terminal's `settings.json` (`Ensure-WindowsTerminalSettings`), and
+    audited key by key.
+  - Dropped: the fragment. It cannot set those keys, and devbox adds no profiles.
 - [ ] **T2. Codex channel.** Windows uses winget `OpenAI.Codex` (native, updated by
   `winget upgrade --all`). Ubuntu uses npm `@openai/codex`. OpenAI's standalone
   installer is now the primary channel on Linux. Move Ubuntu to it, or drop Codex if
