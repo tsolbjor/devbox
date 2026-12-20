@@ -74,7 +74,7 @@ setup then print a ⚠ and carry on.
 | Cloud CLIs | Azure CLI (extensions in one shared `AZURE_EXTENSION_DIR`), Azure Developer CLI (`azd`, signing in through az), kubelogin (Entra auth for AKS), k9s, kubectx, kubens, stern — add AWS CLI / Google Cloud SDK via `CloudCLIs`. kubectl and helm come with Rancher Desktop |
 | Per-folder env | mise, activated in the PS5 and PS7 profiles: a client's `KUBECONFIG` and `AZURE_CONFIG_DIR` per folder (below) |
 | VS Code | Remote WSL, Dev Containers, Docker extensions |
-| WSL | Ubuntu distro, resource limits (75% RAM/CPU), mirrored networking, swap disabled when allocated RAM ≥ 16 GB |
+| WSL | Ubuntu distro; `.wslconfig` merged key by key (your own lines are kept): 75% of RAM, every logical CPU, 8 GB swap, mirrored networking, `autoMemoryReclaim=dropcache` |
 | Rancher Desktop | moby engine (Docker-compatible). Kubernetes starts **off** on a fresh install (a "defaults" deployment profile under `HKCU\Software\Policies\Rancher Desktop\Defaults`); after that it is yours to toggle — Preferences → Kubernetes, or `rdctl set --kubernetes.enabled=true` — and setup leaves it alone unless `RancherDesktopConfig.kubernetesEnabled` is set. Its memory and CPUs are the WSL VM's, set in `.wslconfig` |
 | WezTerm | JetBrains Mono Nerd Font, One Half Dark scheme, bar cursor, bell off; opens Ubuntu by default; local panes run pwsh (not cmd); Ctrl+Shift+1/2 switch pwsh (D:\code) / Ubuntu; Ctrl+Shift+3 opens a dev-layout tab (Claude Code \| yazi / shell) in the current directory; Ctrl+Shift+Alt+arrows split in any direction, inheriting the pane's shell and directory |
 | PowerShell prompt | Starship (nerd-font-symbols preset) for PS5 and PS7 |
@@ -127,8 +127,9 @@ running. No changes to the implementation section are needed for common adjustme
 
 **`setup-windows.ps1`** — remove entries from `Fonts`, `CloudCLIs`, or
 `VSCodeExtensions`; change the `Starship.Preset` or the `WezTermConfig`
-appearance/`PwshStartDir`; override `WslConfig` memory/CPU values explicitly
-instead of auto-detecting; toggle `DevDrivePackageCaches` (or repoint `Root`) to
+appearance/`PwshStartDir`; override `WslConfig` memory/CPU/swap values explicitly
+instead of auto-detecting (a `$null` swap or `autoMemoryReclaim` leaves that key as
+it is in `.wslconfig`); toggle `DevDrivePackageCaches` (or repoint `Root`) to
 control npm/NuGet cache relocation.
 
 **`bootstrap-windows.ps1`** — edit the `DevDrive` block to change the drive

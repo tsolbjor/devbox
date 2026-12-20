@@ -170,15 +170,19 @@ $Config = @{
   UbuntuDistroName       = "Ubuntu"   # e.g. "Ubuntu", "Ubuntu-22.04", "Ubuntu-24.04"
   SetWslAsDefaultInWezTerm = $true    # WezTerm opens the WSL distro by default (WSL:<distro> domain)
 
-  # WSL resource limits (writes ~/.wslconfig on Windows side).
-  # Set memory/processors/swap to $null to auto-detect (75% of system resources;
-  # swap is disabled automatically when the allocated RAM is >= 16 GB).
+  # WSL VM settings, merged key by key into ~/.wslconfig on the Windows side: keys
+  # not listed here, and lines you added yourself, are kept. A $null value leaves
+  # that key as it is in the file, except memory/processors, which auto-detect.
+  # ADR 0019.
   WslConfig = @{
-    memory          = $null   # e.g. "8GB", or $null to auto-detect
-    processors      = $null   # e.g. 4,   or $null to auto-detect
-    swap            = $null   # e.g. 0 (disable), "4GB", or $null to auto-detect
+    memory          = $null   # e.g. "8GB", or $null = 75% of system RAM
+    processors      = $null   # e.g. 4,   or $null = every logical processor, written out
+    swap            = "8GB"   # e.g. 0 (disable), "4GB"; room for a big build next to Rancher Desktop
     networkingMode  = "mirrored"  # "mirrored" requires Windows 11 22H2+ / WSL 2.0; use "nat" for older systems
     localhostForwarding = $null   # Ignored by WSL when networkingMode=mirrored; set only for NAT mode
+    # [experimental] autoMemoryReclaim: hand the VM's page cache back to Windows when
+    # idle. "dropcache" is the safe mode; "gradual" has broken Docker in the VM.
+    autoMemoryReclaim = "dropcache"   # "dropcache", "gradual", "disabled", or $null
   }
 
   # Rancher Desktop engine + Kubernetes settings. No memory/CPU here: on Windows
@@ -274,12 +278,15 @@ function Get-SystemResources {
   }
 }
 
+# 75% of RAM, every logical processor. WSL's own default is also all processors,
+# but writing the number out keeps .wslconfig readable and lets the audit check it.
+# LogicalCPUs comes from Win32_ComputerSystem, already summed across sockets
+# (Win32_Processor would return one row per socket).
 function Get-WslAllocation {
   param($TotalRAMGB, $LogicalCPUs)
   $memGB = [Math]::Max(2, [Math]::Floor($TotalRAMGB * 0.75))
-  $cpus  = [Math]::Max(1, [Math]::Floor($LogicalCPUs * 0.75))
-  $swap  = if ($memGB -ge 16) { 0 } else { $null }   # disable swap on high-RAM machines
-  return @{ MemoryGB = $memGB; CPUs = $cpus; Swap = $swap }
+  $cpus  = [Math]::Max(1, [int]$LogicalCPUs)
+  return @{ MemoryGB = $memGB; CPUs = $cpus }
 }
 
 function Assert-Admin {
@@ -651,22 +658,34 @@ function Ensure-WSLConfigFile {
   $path = Join-Path $env:USERPROFILE ".wslconfig"
   $isMirroredNetworking = $WslConfig.networkingMode -eq "mirrored"
 
+  # Section, key, value — only the keys setup manages. Everything else in the
+  # file (keys setup doesn't know, the user's own lines, comments) is kept.
   $desired = @()
-  $desired += "[wsl2]"
-  if ($WslConfig.memory) { $desired += "memory=$($WslConfig.memory)" }
-  if ($WslConfig.processors) { $desired += "processors=$($WslConfig.processors)" }
-  if ($null -ne $WslConfig.swap) { $desired += "swap=$($WslConfig.swap)" }
-  if ($WslConfig.networkingMode) { $desired += "networkingMode=$($WslConfig.networkingMode)" }
+  if ($WslConfig.memory) { $desired += , @("wsl2", "memory", "$($WslConfig.memory)") }
+  if ($WslConfig.processors) { $desired += , @("wsl2", "processors", "$($WslConfig.processors)") }
+  if ($null -ne $WslConfig.swap) { $desired += , @("wsl2", "swap", "$($WslConfig.swap)") }
+  if ($WslConfig.networkingMode) { $desired += , @("wsl2", "networkingMode", "$($WslConfig.networkingMode)") }
   if ($isMirroredNetworking -and $null -ne $WslConfig.localhostForwarding) {
     Write-Warning "Skipping localhostForwarding because WSL ignores it when networkingMode=mirrored."
   } elseif ($null -ne $WslConfig.localhostForwarding) {
     $val = if ($WslConfig.localhostForwarding) { "true" } else { "false" }
-    $desired += "localhostForwarding=$val"
+    $desired += , @("wsl2", "localhostForwarding", $val)
   }
-  $desiredText = ($desired -join "`r`n") + "`r`n"
+  if ($WslConfig.autoMemoryReclaim) {
+    $desired += , @("experimental", "autoMemoryReclaim", "$($WslConfig.autoMemoryReclaim)")
+  }
 
   $current = ""
-  if (Test-Path $path) { $current = Get-Content $path -Raw }
+  if (Test-Path $path) { $current = [IO.File]::ReadAllText($path) }
+  $lines = [System.Collections.Generic.List[string]]::new()
+  if ($current) {
+    $split = $current -split "\r?\n"
+    # A trailing line break leaves one empty element behind; it is not a line.
+    $count = if ($split[-1] -eq "") { $split.Count - 1 } else { $split.Count }
+    for ($i = 0; $i -lt $count; $i++) { $lines.Add($split[$i]) }
+  }
+  foreach ($d in $desired) { Set-IniValue -Lines $lines -Section $d[0] -Key $d[1] -Value $d[2] }
+  $desiredText = ($lines -join "`r`n") + "`r`n"
 
   if ($current -ne $desiredText) {
     Write-Host "→ Writing $path" -ForegroundColor Cyan
@@ -677,6 +696,42 @@ function Ensure-WSLConfigFile {
   } else {
     Write-Host "✓ .wslconfig already matches desired settings." -ForegroundColor Green
   }
+}
+
+# Sets Key=Value in [Section] of INI-style lines, in place, keeping every other
+# line — the Windows counterpart of setup-ubuntu.sh's ini_set. Keys match
+# case-insensitively (WSL reads them that way); a missing key goes after the last
+# non-blank line of its section, a missing section at the end of the file.
+function Set-IniValue {
+  param(
+    # Not Mandatory: that rejects an empty list, which is what a missing file gives.
+    [AllowEmptyCollection()][System.Collections.Generic.List[string]]$Lines,
+    [Parameter(Mandatory=$true)][string]$Section,
+    [Parameter(Mandatory=$true)][string]$Key,
+    [Parameter(Mandatory=$true)][string]$Value
+  )
+  $headerRe = '^\s*\[\s*' + [regex]::Escape($Section) + '\s*\]\s*$'
+  $header = -1
+  for ($i = 0; $i -lt $Lines.Count; $i++) {
+    if ($Lines[$i] -match $headerRe) { $header = $i; break }
+  }
+  if ($header -lt 0) {
+    if ($Lines.Count -gt 0 -and $Lines[$Lines.Count - 1].Trim()) { $Lines.Add("") }
+    $Lines.Add("[$Section]")
+    $Lines.Add("$Key=$Value")
+    return
+  }
+  $end = $Lines.Count
+  for ($i = $header + 1; $i -lt $Lines.Count; $i++) {
+    if ($Lines[$i] -match '^\s*\[') { $end = $i; break }
+  }
+  $keyRe = '^\s*' + [regex]::Escape($Key) + '\s*='
+  for ($i = $header + 1; $i -lt $end; $i++) {
+    if ($Lines[$i] -match $keyRe) { $Lines[$i] = "$Key=$Value"; return }
+  }
+  $at = $end
+  while ($at -gt $header + 1 -and -not $Lines[$at - 1].Trim()) { $at-- }
+  $Lines.Insert($at, "$Key=$Value")
 }
 
 function Ensure-StarshipPowerShell {
@@ -1950,12 +2005,10 @@ Show-Progress "Detecting system resources"
 $sys   = Get-SystemResources
 $alloc = Get-WslAllocation -TotalRAMGB $sys.TotalRAMGB -LogicalCPUs $sys.LogicalCPUs
 Write-Host "System: $($sys.TotalRAMGB) GB RAM, $($sys.LogicalCPUs) logical CPUs" -ForegroundColor Cyan
-$swapDisplay = if ($null -eq $alloc.Swap) { "WSL default" } else { $alloc.Swap }
-Write-Host "WSL allocation (75%): $($alloc.MemoryGB) GB RAM, $($alloc.CPUs) CPUs, swap=$swapDisplay" -ForegroundColor Cyan
+Write-Host "WSL allocation: $($alloc.MemoryGB) GB RAM (75%), $($alloc.CPUs) CPUs (all)" -ForegroundColor Cyan
 
 if (-not $Config.WslConfig.memory)     { $Config.WslConfig.memory     = "$($alloc.MemoryGB)GB" }
 if (-not $Config.WslConfig.processors) { $Config.WslConfig.processors = $alloc.CPUs }
-if ($null -eq $Config.WslConfig.swap -and $null -ne $alloc.Swap) { $Config.WslConfig.swap = $alloc.Swap }
 
 Show-Progress "Installing apps"
 # Before any installs: Ensure-Node's `npm install -g` would otherwise fill an npm

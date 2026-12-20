@@ -136,8 +136,10 @@ Those two choices cause most of the findings below.
 
 ### Carried over from the 2026-09-26 review
 
-- [ ] **W1.** `.wslconfig` is written whole, not merged, and has no `autoMemoryReclaim`
+- [x] **W1.** `.wslconfig` is written whole, not merged, and has no `autoMemoryReclaim`
   or `sparseVhd` (`setup-windows.ps1:562-594`).
+  Done 2026-12-20: merged key by key, `autoMemoryReclaim=dropcache`; `sparseVhd` left
+  out on purpose ([ADR 0019](../adr/0019-wslconfig-merged-all-cpus-swap-reclaim.md)).
 - [x] **W2.** The Rancher Desktop `virtualMachine.memoryInGB` / `numberCPUs` merge
   likely does nothing with the WSL backend (`:1033-1043`). Verify, and consider `rdctl set`.
   Done 2026-11-16: confirmed — `rdctl set` on Windows offers no memory/CPU flags, and
@@ -227,8 +229,9 @@ looking for what the list above does not already have.
   one `winget list` per package (~40); one listing up front would do.
 - [ ] **F8. Claude Code parity.** On Windows a `claude` from the npm prefix counts as
   installed; `ensure_claude_code` removes that copy on Ubuntu.
-- [ ] **F9. `swap=0` at ≥ 16 GB for WSL.** A large .NET build plus Rancher Desktop then
+- [x] **F9. `swap=0` at ≥ 16 GB for WSL.** A large .NET build plus Rancher Desktop then
   gets OOM-killed instead of slowing down. Reconsider with W1.
+  Done 2026-12-20: `swap=8GB` always, and WSL gets every logical CPU (ADR 0019).
 - [ ] **F10. A bar for new tools.** Recent work mostly adds tools (T3 Code, OpenCode,
   1Password, mise), each with an install, update and audit path on both platforms. Agree
   on what a tool must clear before it goes in, or run the A1 mise trial first.

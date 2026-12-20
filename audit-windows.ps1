@@ -95,6 +95,20 @@ function Report-Drift {
   foreach ($f in $Fix) { Write-Host "    $f" -ForegroundColor DarkGray }
 }
 
+# The value of Key in [Section] of INI-style lines, or $null. Matches the way
+# setup-windows.ps1's Set-IniValue finds a key: case-insensitive, first one wins.
+function Get-IniValue {
+  param([string[]]$Lines, [string]$Section, [string]$Key)
+  $headerRe = '^\s*\[\s*' + [regex]::Escape($Section) + '\s*\]\s*$'
+  $keyRe    = '^\s*' + [regex]::Escape($Key) + '\s*=\s*(.*?)\s*$'
+  $inSection = $false
+  foreach ($line in $Lines) {
+    if ($line -match '^\s*\[') { $inSection = $line -match $headerRe; continue }
+    if ($inSection -and $line -match $keyRe) { return $Matches[1] }
+  }
+  return $null
+}
+
 # Extract the top-level `$Config = @{ ... }` hashtable literal from a setup script
 # WITHOUT executing the script. The right-hand side is pure data (strings/bools/
 # arrays/nested hashtables), so invoking just that literal in a fresh scope is safe.
@@ -776,14 +790,29 @@ if ($Config.CheckConfigFiles) {
     }
   }
 
-  # ~/.wslconfig — networkingMode + a rough RAM sanity check.
+  # ~/.wslconfig — each key setup manages, the same way Ensure-WSLConfigFile
+  # resolves it ($null memory/processors auto-detect; any other $null is left alone).
   $wslConfPath = Join-Path $env:USERPROFILE ".wslconfig"
   if (Test-Path $wslConfPath) {
-    $wslText = Get-Content $wslConfPath -Raw
-    $wantNet = $setup.WslConfig.networkingMode
-    if ($wantNet -and $wslText -notmatch "networkingMode\s*=\s*$([regex]::Escape($wantNet))") {
-      Report-Drift ".wslconfig networkingMode is not '$wantNet'." @("fix: .\setup-windows.ps1")
-    } else { Report-Ok ".wslconfig networkingMode = $wantNet." }
+    $wslLines = @(Get-Content $wslConfPath)
+    $wc = $setup.WslConfig
+    $cs = Get-CimInstance Win32_ComputerSystem
+    $want = [ordered]@{
+      "wsl2.memory"                    = if ($wc.memory) { "$($wc.memory)" } else { "$([Math]::Max(2, [Math]::Floor($cs.TotalPhysicalMemory / 1GB * 0.75)))GB" }
+      "wsl2.processors"                = if ($wc.processors) { "$($wc.processors)" } else { "$([Math]::Max(1, [int]$cs.NumberOfLogicalProcessors))" }
+      "wsl2.swap"                      = if ($null -ne $wc.swap) { "$($wc.swap)" } else { $null }
+      "wsl2.networkingMode"            = $wc.networkingMode
+      "experimental.autoMemoryReclaim" = $wc.autoMemoryReclaim
+    }
+    foreach ($k in $want.Keys) {
+      if (-not $want[$k]) { continue }
+      $section, $key = $k -split '\.', 2
+      $have = Get-IniValue -Lines $wslLines -Section $section -Key $key
+      if ($have -ne $want[$k]) {
+        $shown = if ($null -eq $have) { "missing" } else { "'$have'" }
+        Report-Drift ".wslconfig [$section] $key is $shown, setup wants '$($want[$k])'." @("fix: .\setup-windows.ps1, then wsl --shutdown")
+      } else { Report-Ok ".wslconfig [$section] $key = $have." }
+    }
   } else {
     Report-Drift ".wslconfig missing." @("fix: .\setup-windows.ps1")
   }
