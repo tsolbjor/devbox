@@ -1,4 +1,5 @@
-﻿# =========================
+﻿#Requires -Version 7.4
+# =========================
 # PARAMETERS (edit these)
 # =========================
 #
@@ -736,7 +737,7 @@ if ($Config.CheckConfigFiles) {
     }
     foreach ($wtPath in $wtPaths) {
       try { $wts = Get-Content $wtPath -Raw | ConvertFrom-Json } catch {
-        Report-Drift "Could not parse $wtPath ($($_.Exception.Message))." @("check: run the audit under pwsh 7, which reads // comments")
+        Report-Drift "Could not parse $wtPath ($($_.Exception.Message))." @("check: open it from Windows Terminal's Settings → Open JSON file")
         continue
       }
       # Strict mode throws on a missing property, so walk with PSObject.Properties.
@@ -779,11 +780,11 @@ if ($Config.CheckConfigFiles) {
       } else { Report-Ok "Windows Terminal settings match setup." }
     }
   }
-  # PowerShell profiles — Starship init + PSReadLine/PSFzf managed block.
+  # PowerShell profile — Starship init + the managed blocks. pwsh 7 only (ADR 0027):
+  # blocks left in the Windows PowerShell 5.1 profile are no longer checked.
   $docs = [Environment]::GetFolderPath("MyDocuments")
   $profiles = @(
     @{ Name = "PS7"; Path = Join-Path $docs "PowerShell\Microsoft.PowerShell_profile.ps1" }
-    @{ Name = "PS5"; Path = Join-Path $docs "WindowsPowerShell\Microsoft.PowerShell_profile.ps1" }
   )
   foreach ($p in $profiles) {
     $content = if (Test-Path $p.Path) { Get-Content $p.Path -Raw } else { "" }

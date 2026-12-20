@@ -156,7 +156,7 @@ Run `lazygit` inside a repo.
 | `p` / `P` | Pull / push |
 | `?` | Context help (per panel) · `q` quit |
 
-### PSReadLine predictions (Windows PowerShell)
+### PSReadLine predictions (pwsh)
 
 As you type, greyed-out suggestions appear from history + plugins (ListView).
 
@@ -228,7 +228,7 @@ starts a real zsh to check the values you actually end up with.
 | What | File | Note |
 |---|---|---|
 | Starship | `~/.config/starship.toml` (Windows **and** WSL, separately) | Never overwritten once it exists. |
-| PowerShell profiles | `Documents\PowerShell\Microsoft.PowerShell_profile.ps1` (PS7) and `…\WindowsPowerShell\…` (PS5) | Starship init + the PSReadLine/PSFzf block live here. |
+| PowerShell profiles | `Documents\PowerShell\Microsoft.PowerShell_profile.ps1` (pwsh 7) | Starship init + the PSReadLine/PSFzf, tab-title and mise blocks live here. Windows PowerShell 5.1's profile is no longer managed; blocks an older setup wrote there stay until you delete them. |
 | Windows Terminal | its `settings.json` (under `%LOCALAPPDATA%\Packages\Microsoft.WindowsTerminal_…\LocalState`) | Setup merges only the keys in `$Config.WindowsTerminal` (font, scheme, cursor, bell, scrollback, default profile) and keeps the rest. Change those in the script, or set one to `$null` to manage it yourself in Settings. |
 | Shell config (WSL) | `~/.config/devbox/zshrc`, `~/.config/devbox/bashrc` | **Managed** — regenerated on every `setup-ubuntu.sh` run: starship, zoxide, fzf, oh-my-zsh and its plugins, mise's shims (CLI tools and Node), history/prediction settings, eza aliases, and on WSL `BROWSER` → `~/.config/devbox/browser` (Edge on Windows, for `az login`). Don't edit it; change the `render_devbox_*` functions in `setup-ubuntu.sh`, or override in your rc file. |
 | mise tools (WSL) | `~/.config/mise/conf.d/devbox.toml` | **Managed** — the CLI tools devbox installs through mise, regenerated on every `setup-ubuntu.sh` run. Your own tools go in `~/.config/mise/config.toml`. |

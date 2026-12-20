@@ -1,6 +1,8 @@
 ﻿# Run under Windows PowerShell 5.1 (powershell.exe), the shell a fresh machine
-# has and the one the README points at. Checks every .ps1 loads the two ways it
-# is actually run:
+# has. Only bootstrap-windows.ps1 runs there; it installs pwsh 7, and every other
+# script starts with #Requires -Version 7.4, which 5.1 reports before any syntax
+# error (ADR 0027). So the others are checked for that line only, and bootstrap
+# for loading the two ways it is actually run:
 #
 #   from disk   — 5.1 reads a BOM-less file as the ANSI code page, where the
 #                 UTF-8 bytes of ✓ / → / — include curly quotes that PowerShell
@@ -20,7 +22,17 @@ $failed = 0
 
 "PowerShell $($PSVersionTable.PSVersion) — ANSI code page $([Text.Encoding]::Default.WebName)"
 
-foreach ($f in Get-ChildItem $root -Filter *.ps1) {
+foreach ($f in Get-ChildItem $root -Filter *.ps1 | Where-Object Name -ne "bootstrap-windows.ps1") {
+  $first = Get-Content -LiteralPath $f.FullName -TotalCount 1 -Encoding UTF8
+  if ($first -match '^#Requires -Version 7(\.\d+)*\s*$') {
+    "✓ $($f.Name) requires pwsh 7, so 5.1 refuses it with a clear message"
+  } else {
+    "✗ $($f.Name) must start with '#Requires -Version 7.4': it would run under 5.1"
+    $failed++
+  }
+}
+
+foreach ($f in Get-ChildItem $root -Filter bootstrap-windows.ps1) {
   $errors = $null
   [void][System.Management.Automation.Language.Parser]::ParseInput(
     (Get-Content -LiteralPath $f.FullName -Raw), [ref]$null, [ref]$errors)

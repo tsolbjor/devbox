@@ -7,7 +7,7 @@ the [Quick Start](../README.md#quick-start).
 
 - Windows 10/11 with WSL support
 - [winget](https://learn.microsoft.com/en-us/windows/package-manager/winget/) (App Installer from the Microsoft Store)
-- PowerShell run as Administrator
+- PowerShell run as Administrator. The bootstrap runs in the Windows PowerShell 5.1 a blank PC has, and installs PowerShell 7 (`pwsh`); every other script needs pwsh 7.4 or later and refuses to start in 5.1 ([ADR 0027](adr/0027-pwsh-7-required.md))
 
 ## Bootstrap a blank PC
 
@@ -19,11 +19,11 @@ Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force
 irm https://raw.githubusercontent.com/tsolbjor/devbox/main/bootstrap-windows.ps1 | iex
 ```
 
-`bootstrap-windows.ps1` verifies winget, installs Git, creates a **Dev Drive** at
-`D:` (a VHDX-backed ReFS volume — needs no free partition, re-attached at boot),
-enables Windows `sudo`, and clones this repo to `D:\code\devbox`. It installs no
-apps and doesn't touch WSL — it just prepares the ground, then prints the next
-command.
+`bootstrap-windows.ps1` verifies winget, installs Git and PowerShell 7, creates a
+**Dev Drive** at `D:` (a VHDX-backed ReFS volume — needs no free partition,
+re-attached at boot), enables Windows `sudo`, and clones this repo to
+`D:\code\devbox`. Apart from pwsh it installs no apps and doesn't touch WSL — it
+just prepares the ground, then prints the next command.
 
 From an elevated **cmd** prompt instead:
 
@@ -31,9 +31,10 @@ From an elevated **cmd** prompt instead:
 powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://raw.githubusercontent.com/tsolbjor/devbox/main/bootstrap-windows.ps1 | iex"
 ```
 
-Then run the full setup from the cloned folder:
+Then run the full setup from PowerShell 7, in the cloned folder:
 
 ```powershell
+pwsh
 Set-Location D:\code\devbox
 .\setup-windows.ps1
 ```
@@ -46,11 +47,11 @@ picked is kept). After that, you don't need a "Run as administrator" window to r
 setup or update again. From any normal terminal:
 
 ```powershell
-sudo powershell -NoProfile -ExecutionPolicy Bypass -File D:\code\devbox\update-windows.ps1
-sudo powershell -NoProfile -ExecutionPolicy Bypass -File D:\code\devbox\setup-windows.ps1
+sudo pwsh -NoProfile -ExecutionPolicy Bypass -File D:\code\devbox\update-windows.ps1
+sudo pwsh -NoProfile -ExecutionPolicy Bypass -File D:\code\devbox\setup-windows.ps1
 ```
 
-`-ExecutionPolicy Bypass` goes on the command because the elevated PowerShell is a
+`-ExecutionPolicy Bypass` goes on the command because the elevated pwsh is a
 new process: a `Set-ExecutionPolicy -Scope Process` in your own window doesn't
 reach it. In new-window mode the scripts wait for Enter before the window closes.
 For output in the same terminal, switch to inline mode once with
@@ -73,12 +74,12 @@ setup then print a ⚠ and carry on.
 | Agentic CLIs | Claude Code (native install, self-updating), Codex (winget), OpenCode (`opencode` — no winget package, so setup downloads the native build into `~/.opencode\bin` and checks it against the npm registry's sha512; `update-windows.ps1` refreshes it), T3 Code desktop app (winget; a T3 CLI service that would lock its `~/.t3` is removed — for code in WSL select the distro under Settings → Sharing & access, see [ubuntu.md](ubuntu.md#t3-code-on-wsl)) |
 | Fonts | JetBrains Mono Nerd Font (from its release zip; Cascadia Code ships with Windows). Starship's icons need it; setup makes it Windows Terminal's font (below) |
 | Cloud CLIs | Azure CLI (extensions in one shared `AZURE_EXTENSION_DIR`), Azure Developer CLI (`azd`, signing in through az), kubelogin (Entra auth for AKS), k9s, kubectx, kubens, stern — add AWS CLI / Google Cloud SDK via `CloudCLIs`. kubectl and helm come with Rancher Desktop |
-| Per-folder env | mise, activated in the PS5 and PS7 profiles: a client's `KUBECONFIG` and `AZURE_CONFIG_DIR` per folder (below) |
+| Per-folder env | mise, activated in the pwsh 7 profile: a client's `KUBECONFIG` and `AZURE_CONFIG_DIR` per folder (below) |
 | VS Code | Remote WSL, Dev Containers, Docker extensions |
 | WSL | Ubuntu distro; `.wslconfig` merged key by key (your own lines are kept): 75% of RAM, every logical CPU, 8 GB swap, mirrored networking, `autoMemoryReclaim=dropcache` |
 | Rancher Desktop | moby engine (Docker-compatible). Kubernetes starts **off** on a fresh install (a "defaults" deployment profile under `HKCU\Software\Policies\Rancher Desktop\Defaults`); after that it is yours to toggle — Preferences → Kubernetes, or `rdctl set --kubernetes.enabled=true` — and setup leaves it alone unless `RancherDesktopConfig.kubernetesEnabled` is set. Its memory and CPUs are the WSL VM's, set in `.wslconfig` |
 | Windows Terminal | Ships with Windows 11, so nothing is installed. Merged key by key into its `settings.json` (everything else is kept, the previous file is saved as `settings.json.devbox.bak`): Ubuntu as the default profile, and for every profile the JetBrains Mono Nerd Font at 12pt, One Half Dark, bar cursor, bell off, 30 000 lines of scrollback. Applied once Windows Terminal has been launched; change or `$null` the keys in `$Config.WindowsTerminal` |
-| PowerShell prompt | Starship (nerd-font-symbols preset) for PS5 and PS7, in a guarded `devbox: starship` profile block (a missing starship never breaks the shell) |
+| PowerShell prompt | Starship (nerd-font-symbols preset) for pwsh 7, in a guarded `devbox: starship` profile block (a missing starship never breaks the shell) |
 | PowerShell UX | fzf + PSFzf (Ctrl+T / Ctrl+R), PSReadLine predictive IntelliSense (ListView) |
 | Package caches | npm + NuGet caches relocated onto the `D:` Dev Drive (per-user env vars) |
 | System | Long path support, OpenSSH Agent, Windows `sudo` (enabled when off), Defender exclusion for every registered WSL distro's vhdx folder and Rancher Desktop's data |
@@ -116,9 +117,8 @@ Windows has no `HOME` variable, and mise does not expand `~`. Windows and WSL ke
 a `mise.toml` and a login on each side.
 
 mise wraps the prompt function, so its profile block must stay below the Starship
-line. Setup warns and the audit reports drift if it doesn't. In Windows PowerShell
-5.1 the folder's env applies at the next prompt; pwsh 7 applies it on `cd`. Either
-way mise prints the variables that changed (`mise +AZURE_CONFIG_DIR +KUBECONFIG`,
+line. Setup warns and the audit reports drift if it doesn't. The folder's env
+applies on `cd`, and mise prints the variables that changed (`mise +AZURE_CONFIG_DIR +KUBECONFIG`,
 names only); `mise env` shows their values.
 
 ## Customisation

@@ -41,13 +41,14 @@ jobs:
       - name: Version pins still supported
         run: bash .github/ci/check-pins.sh
 
-  # Windows PowerShell 5.1 is what a fresh machine runs the scripts in, and it
-  # decodes source files differently from pwsh 7 — see the test's header.
+  # Windows PowerShell 5.1 is what a fresh machine runs bootstrap-windows.ps1 in,
+  # and it decodes source files differently from pwsh 7; every other script must
+  # refuse it through #Requires. See the test's header.
   windows-powershell-5:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v5
-      - name: Scripts load under Windows PowerShell 5.1
+      - name: Bootstrap loads, and the rest refuse, under Windows PowerShell 5.1
         shell: powershell
         run: .\.github\ci\Test-WindowsPowerShellLoad.ps1
 

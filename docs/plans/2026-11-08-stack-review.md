@@ -292,7 +292,10 @@ These block or shape other items. All five were decided on 2026-12-20, each with
   The worst case was `npm install -g $g` (`:1684`), followed by an unconditional
   uninstall of nvm-windows (`:1686`). Fix for the rest: one `Invoke-Native` helper that throws on a non-zero
   `$LASTEXITCODE`, shared through A3's `common.ps1`.
-- [ ] **B10. `2>$null` on native commands under `Stop` can throw on 5.1.** Current
+- [x] **B10. `2>$null` on native commands under `Stop` can throw on 5.1.** Moot since
+  [ADR 0027](../adr/0027-pwsh-7-required.md): only the bootstrap runs in 5.1, and pwsh
+  7.2+ no longer turns redirected native stderr into errors. The `try`/EAP workarounds
+  below can go as their code is touched. Former
   sites:
   - setup: `:325`, `:620`, `:1231`, `:1253`, `:1406`, `:1418`, `:1497`, `:1693`,
     `:1720`, `:1741`.
@@ -383,7 +386,9 @@ These block or shape other items. All five were decided on 2026-12-20, each with
   `cleanup-windows.ps1 -CompactDevDrive` now does it on demand, so only the docs need a
   pointer. Close this once documented.
 - [ ] **`winget upgrade --all` can upgrade the app running the script** (pwsh)
-  or a running Rancher Desktop (`update-windows.ps1:149`).
+  or a running Rancher Desktop (`update-windows.ps1:149`). Since
+  [ADR 0027](../adr/0027-pwsh-7-required.md) update always runs in pwsh, so a pwsh
+  release always hits this.
 - [ ] **Dead code:** `Ensure-FontPackageRegistered` (`setup-windows.ps1:450`, no
   callers).
 - [ ] **`Get-SetupConfig` executes the `$Config` right-hand side**

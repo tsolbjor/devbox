@@ -1,4 +1,5 @@
-﻿# =========================
+﻿#Requires -Version 7.4
+# =========================
 # PARAMETERS (edit these)
 # =========================
 
@@ -59,7 +60,7 @@ $Config = @{
   # the app runs its own server there, and setup-ubuntu.sh installs no `t3` on WSL.
   InstallT3Code          = $true   # T3Tools.T3Code
 
-  # Starship — cross-shell prompt engine; configures PowerShell profiles for PS5 and PS7
+  # Starship — cross-shell prompt engine; configures the pwsh 7 profile
   Starship = @{
     Configure = $true
     Preset    = "nerd-font-symbols"   # `starship preset --list`; "" keeps starship's built-in default
@@ -789,9 +790,7 @@ function Ensure-PSGalleryModule {
     return
   }
   Write-Host "→ Installing PowerShell module: $Name" -ForegroundColor Cyan
-  # PS 5.1 defaults to TLS 1.0 (PSGallery rejects) and a fresh box lacks the NuGet provider.
-  [Net.ServicePointManager]::SecurityProtocol =
-    [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+  # A fresh profile may lack the NuGet provider Install-Module needs.
   if (-not (Get-PackageProvider -Name NuGet -ErrorAction SilentlyContinue)) {
     Install-PackageProvider -Name NuGet -MinimumVersion 2.8.5.201 -Force -Scope CurrentUser | Out-Null
   }
@@ -834,35 +833,31 @@ function Set-ManagedProfileBlock {
   Write-Host "✓ $Label configured in: $Path" -ForegroundColor Green
 }
 
+# pwsh 7's profile only (ADR 0027). Blocks an earlier run wrote into the Windows
+# PowerShell 5.1 profile stay where they are; setup no longer maintains them.
 function Get-PowerShellProfileTargets {
   $docs = [Environment]::GetFolderPath("MyDocuments")
   @(
-    @{ Profile = Join-Path $docs "WindowsPowerShell\Microsoft.PowerShell_profile.ps1"; Exe = "powershell" }
-    @{ Profile = Join-Path $docs "PowerShell\Microsoft.PowerShell_profile.ps1";        Exe = "pwsh" }
-  ) | Where-Object { Test-Command $_.Exe }
+    @{ Profile = Join-Path $docs "PowerShell\Microsoft.PowerShell_profile.ps1"; Exe = "pwsh" }
+  )
 }
 
 function Ensure-PowerShellExperience {
   Install-WingetPackage -Id "junegunn.fzf"
-  # ListView prediction needs PSReadLine 2.2+ (Windows PowerShell 5.1 ships 2.0); PSFzf needs fzf.
+  # ListView prediction needs PSReadLine 2.2+ (pwsh 7.4 ships 2.3); PSFzf needs fzf.
   Ensure-PSGalleryModule -Name "PSReadLine" -MinimumVersion "2.3.4"
   Ensure-PSGalleryModule -Name "PSFzf"
 
   $snippet = @'
 
 # --- devbox: PSReadLine predictions + PSFzf (managed block) ---
-if ((Get-Module PSReadLine).Version -ge [version]'2.2.0') {
-  Set-PSReadLineOption -PredictionSource HistoryAndPlugin -PredictionViewStyle ListView
-} elseif ((Get-Module PSReadLine).Version -ge [version]'2.1.0') {
-  Set-PSReadLineOption -PredictionSource History
-}
+Set-PSReadLineOption -PredictionSource HistoryAndPlugin -PredictionViewStyle ListView
 # PSReadLine's defaults lean on DarkGray and dim ANSI, which all but vanish on
 # the OneHalfDark background — script parameters and their arguments worst of
 # all. Re-map the syntax tokens onto the OneHalfDark palette. Scoped in & { }
-# so $e stays out of the session, and built from [char]27 rather than `e
-# because the `e escape is PowerShell 6+ only and this profile also runs on 5.1.
+# so $e stays out of the session.
 & {
-  $e = [char]27
+  $e = "`e"
   $colors = @{
     Command   = "$e[38;2;97;175;239m"    # #61afef blue   — cmdlets, scripts, .\foo.ps1
     Parameter = "$e[38;2;86;182;194m"    # #56b6c2 cyan   — -Switch names
@@ -875,11 +870,7 @@ if ((Get-Module PSReadLine).Version -ge [version]'2.2.0') {
     Member    = "$e[38;2;220;223;228m"   # #dcdfe4 bright foreground
     Default   = "$e[38;2;220;223;228m"   # bare arguments, paths
     Comment   = "$e[38;2;127;132;142m"   # #7f848e — deliberately quiet
-  }
-  # InlinePrediction arrived in PSReadLine 2.1; the 2.0 that ships in-box with
-  # Windows PowerShell 5.1 throws "not a valid color property" on it.
-  if ((Get-Module PSReadLine).Version -ge [version]'2.1.0') {
-    $colors.InlinePrediction = "$e[38;2;92;99;112m"   # #5c6370 — dimmer than any real token
+    InlinePrediction = "$e[38;2;92;99;112m"   # #5c6370 — dimmer than any real token
   }
   Set-PSReadLineOption -Colors $colors
 }
@@ -979,9 +970,9 @@ function Ensure-WindowsTerminalSettings {
     try {
       $settings = $raw | ConvertFrom-Json
     } catch {
-      # Windows PowerShell 5.1's parser rejects the // comments Windows Terminal's
-      # generated file can carry; pwsh 7 reads them.
-      Write-Warning "Could not parse $path ($($_.Exception.Message)). Run setup under pwsh 7, or remove its comments."
+      # pwsh reads the // comments Windows Terminal's file can carry, so this is
+      # a genuinely broken file; leave it to the user rather than guess.
+      Write-Warning "Could not parse $path ($($_.Exception.Message)); left as it is."
       continue
     }
 
@@ -1079,7 +1070,6 @@ function Ensure-Mise {
 # Per-folder environment: a trusted mise.toml's [env] (a client's KUBECONFIG,
 # AZURE_CONFIG_DIR) applies inside its folder tree and is dropped on leaving it.
 # mise wraps the prompt function, so this stays below the Starship line.
-# Windows PowerShell 5.1 has no cd hook; there the [env] applies at the next prompt.
 # MISE_STATUS_SHOW_ENV names the variables a folder changes ("mise +KUBECONFIG").
 if (Get-Command mise -ErrorAction SilentlyContinue) {
   $env:MISE_PWSH_CHPWD_WARNING = '0'
