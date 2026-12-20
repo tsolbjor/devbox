@@ -31,10 +31,6 @@ $Config = @{
   # Azure CLIs (ADR 0009). These stay available for someone who builds on the
   # host, but are off by default. Turning one off never uninstalls it: the audit
   # lists an existing install as an extra, with the uninstall command.
-  InstallNode            = $false  # host Node via fnm (per-project versions; see Ensure-Node)
-  NodeMajorVersion       = 26      # fnm default — keep in step with NODE_MAJOR_VERSION in setup-ubuntu.sh
-  NpmGlobalPrefix        = $null   # npm -g target shared by every Node version; $null = %APPDATA%\npm
-  MigrateLegacyNode      = "ask"   # ask | yes | no — move off the Node MSI / nvm-windows (see Ensure-Node)
   InstallAzureFunctionsCoreTools = $false  # `func` CLI via winget (self-updates on `winget upgrade`)
   InstallAspire          = $false  # `aspire` CLI via winget (Microsoft.Aspire). Self-contained binary —
                                    # a .NET SDK is only needed to build/run an AppHost, not to install it.
@@ -47,12 +43,6 @@ $Config = @{
   # `winget upgrade --all` in update-windows.ps1 like every other app.
   InstallClaudeCode      = $true   # `claude` — native install, self-updating
   InstallCodex           = $true   # `codex`  — OpenAI.Codex
-  # OpenCode (opencode.ai) — a provider-agnostic agent CLI. It has no winget
-  # package, and its npm package is a wrapper whose postinstall picks the binary
-  # (npm skips postinstall scripts it was not told to allow), so Ensure-OpenCode
-  # fetches the native build itself into ~/.opencode/bin, where opencode.ai's own
-  # installer puts it. update-windows.ps1 refreshes it (Update-OpenCode).
-  InstallOpenCode        = $true   # `opencode`
   # T3 Code (t3.codes) — a desktop GUI over those agent CLIs. winget's package is
   # the desktop app, and like Codex it stays current through `winget upgrade --all`.
   # A T3 CLI background service sharing its home is removed (Remove-T3CliService).
@@ -88,8 +78,9 @@ $Config = @{
   # both need a managed profile block to be useful.
   # EDITOR/VISUAL (user env) and git core.editor. Git for Windows' installer writes
   # its own core.editor into the system config, which outranks the env vars — hence
-  # the global git key too. $null leaves all three alone.
-  Editor = "micro"
+  # the global git key too. --wait makes VS Code return only once the file is
+  # closed, which git and every EDITOR caller need. $null leaves all three alone.
+  Editor = "code --wait"
 
   CliTools = @(
     "BurntSushi.ripgrep.MSVC",   # rg
@@ -101,16 +92,7 @@ $Config = @{
     "AgileBits.1Password.CLI",   # op — 1Password CLI; also the one WSL calls (op.exe) for desktop-app unlock
     "dandavison.delta",          # git-delta — wired into git by GitConfig.UseDelta
     "JesseDuffield.lazygit",     # lazygit
-    "charmbracelet.glow",        # glow — rendered markdown in the terminal
-    "sxyazi.yazi",               # yazi — file manager; YAZI_FILE_ONE points it at Git's file.exe
-    "zyedidia.micro",            # micro — terminal editor with familiar keys
     "GitHub.cli"                 # gh
-  )
-
-  # Fonts (winget IDs). The Nerd Font is installed from its release zip, not winget
-  # (see NerdFont below). Cascadia Code has no winget package.
-  Fonts = @(
-    "NERD-Fonts.JetBrainsMono"
   )
 
   # The Nerd Font the Starship preset's glyphs need. Installed from its release
@@ -217,7 +199,6 @@ $Config = @{
 
   # Windows system settings
   EnableLongPaths        = $true   # removes 260-char path limit
-  EnableOpenSSHAgent     = $true   # Windows' OpenSSH agent, for Windows-side git. It does not reach into WSL, which runs its own (ADR 0008)
   ExcludeWslFromDefender = $true   # excludes WSL vhdx from real-time scanning
   SudoMode               = "forceNewWindow"  # enable Windows sudo (24H2+) if off: forceNewWindow | disableInput |
                                              # normal (inline). An already-enabled mode is kept. $null = leave alone
@@ -278,7 +259,7 @@ if ($PSCommandPath -and -not $env:DEVBOX_NO_PAUSE -and (Test-ConsoleClosesOnExit
   exit $exitCode
 }
 
-# wsl.exe emits UTF-16LE by default; in Windows PowerShell 5.1 that leaves embedded
+# wsl.exe emits UTF-16LE by default, which PowerShell reads with embedded
 # null bytes in captured output, so string matches (e.g. `-contains "Ubuntu"`) silently
 # fail. Forcing UTF-8 makes wsl output parse cleanly. (WSL 0.64+; harmless if ignored.)
 $env:WSL_UTF8 = 1
@@ -563,6 +544,29 @@ function Ensure-WSL {
     $restartNeeded = $true
   }
 
+  # The distro and the default version need WSL running, so stop here until the
+  # reboot has finished enabling it.
+  if ($restartNeeded) {
+    Write-Host ""
+    Write-Warning "WSL features require a reboot before setup can continue."
+    Write-Host @"
+
+  This is a multi-pass setup on a fresh machine:
+    PASS 1 (done)  Installed the apps, applied system settings, enabled WSL features.
+    -> REBOOT NOW, then rerun this script (PASS 2).
+    PASS 2         Installs the distro, then configures Windows Terminal, the shell
+                   profile, Rancher Desktop and Defender.
+                   (App config steps warn-and-skip until each app has launched once.)
+    THEN           Launch Ubuntu once to create your UNIX user, then inside WSL run:
+                     bash setup-ubuntu.sh
+                   Git name/email auto-detect from the Windows (Entra) user. To override:
+                     export GIT_NAME="Your Name"; export GIT_EMAIL="your@email.com"
+"@ -ForegroundColor Yellow
+    # The app installs ran before this pass ends, so their failures must not be
+    # reported as a successful first pass.
+    exit (Complete-FailedInstallsReport)
+  }
+
   # Set default WSL version. wsl --set-default-version stores it here, and
   # wsl --status prints it in UTF-16, so read the value instead of parsing that.
   $lxss = Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss" -ErrorAction SilentlyContinue
@@ -572,7 +576,7 @@ function Ensure-WSL {
     Write-Host "→ Setting WSL default version to $DefaultVersion" -ForegroundColor Cyan
     wsl --set-default-version $DefaultVersion | Out-Null
     if ($LASTEXITCODE -ne 0) {
-      Write-Warning "wsl --set-default-version $DefaultVersion failed (exit $LASTEXITCODE) — rerun after the reboot"
+      Write-Warning "wsl --set-default-version $DefaultVersion failed (exit $LASTEXITCODE) — rerun setup"
     }
   }
 
@@ -584,33 +588,14 @@ function Ensure-WSL {
     Write-Host "→ Installing distro: $DistroName" -ForegroundColor Cyan
     # --no-launch: without it the distro starts at once and asks for a UNIX user
     # name, a prompt the Out-Null below hides, so a first run looked hung. The
-    # user is created on first launch instead (see the pass notes below).
-    # wsl --install may still require a reboot depending on state.
+    # user is created on first launch instead (see the next steps at the end).
+    # A distro needs no reboot; only the WSL features above do.
     wsl --install -d $DistroName --no-launch | Out-Null
     if ($LASTEXITCODE -ne 0) {
       $script:FailedInstalls += "WSL distro $DistroName (wsl --install exit $LASTEXITCODE)"
+    } else {
+      $script:DistroInstalled = $true
     }
-    $restartNeeded = $true
-  }
-
-  if ($restartNeeded) {
-    Write-Host ""
-    Write-Warning "WSL features / distro install require a reboot before setup can continue."
-    Write-Host @"
-
-  This is a multi-pass setup on a fresh machine:
-    PASS 1 (done)  Enabled WSL features / started distro install.
-    -> REBOOT NOW, then rerun this script (PASS 2).
-    PASS 2         Finishes distro install + Rancher / Defender config.
-                   (App config steps warn-and-skip until each app has launched once.)
-    THEN           Launch Ubuntu once to create your UNIX user, then inside WSL run:
-                     bash setup-ubuntu.sh
-                   Git name/email auto-detect from the Windows (Entra) user. To override:
-                     export GIT_NAME="Your Name"; export GIT_EMAIL="your@email.com"
-"@ -ForegroundColor Yellow
-    # The app installs ran before this pass ends, so their failures must not be
-    # reported as a successful first pass.
-    exit (Complete-FailedInstallsReport)
   }
 
   Write-Host "✓ WSL looks ready." -ForegroundColor Green
@@ -656,7 +641,7 @@ function Ensure-WSLConfigFile {
   if ($current -ne $desiredText) {
     Write-Host "→ Writing $path" -ForegroundColor Cyan
     # Exactly $desiredText: Set-Content would append another line break, so the file
-    # never compared equal and was rewritten on every run, and 5.1 adds a BOM.
+    # never compared equal and was rewritten on every run.
     [IO.File]::WriteAllText($path, $desiredText, [Text.UTF8Encoding]::new($false))
     Write-Host "✓ Updated .wslconfig (run: wsl --shutdown to apply without reboot)." -ForegroundColor Green
   } else {
@@ -752,7 +737,8 @@ if (Get-Command starship -ErrorAction SilentlyContinue) {
       Write-Host "✓ starship initialised by your own line in: $($t.Profile)" -ForegroundColor Green
       continue
     }
-    Set-ManagedProfileBlock -Path $t.Profile -Marker "starship" -Snippet $snippet -Label "starship"
+    # Above an existing mise block: mise wraps the prompt Starship defines.
+    Set-ManagedProfileBlock -Path $t.Profile -Marker "starship" -Snippet $snippet -Label "starship" -Before "mise"
   }
 }
 
@@ -782,7 +768,10 @@ function Set-ManagedProfileBlock {
     [Parameter(Mandatory=$true)][string]$Path,
     [Parameter(Mandatory=$true)][string]$Marker,   # text after "devbox: " in the opening comment
     [Parameter(Mandatory=$true)][string]$Snippet,
-    [Parameter(Mandatory=$true)][string]$Label
+    [Parameter(Mandatory=$true)][string]$Label,
+    # A new block goes above this other managed block when the profile has it,
+    # else at the end. An existing block stays where it is.
+    [string]$Before
   )
   # Rewrites the block in place rather than only appending when absent: profiles
   # written by an earlier run already carry the marker, so an append-only check
@@ -806,7 +795,13 @@ function Set-ManagedProfileBlock {
     Set-Content -Path $Path -Value $updated.TrimEnd() -Encoding UTF8
   } else {
     Write-Host "→ Adding $Label block to: $Path" -ForegroundColor Cyan
-    Add-Content -Path $Path -Value "`r`n$block" -Encoding UTF8
+    $at = if ($Before) { $content.IndexOf("# --- devbox: $Before") } else { -1 }
+    if ($at -ge 0) {
+      $updated = $content.Substring(0, $at) + $block + "`r`n`r`n" + $content.Substring($at)
+      Set-Content -Path $Path -Value $updated.TrimEnd() -Encoding UTF8
+    } else {
+      Add-Content -Path $Path -Value "`r`n$block" -Encoding UTF8
+    }
   }
   Write-Host "✓ $Label configured in: $Path" -ForegroundColor Green
 }
@@ -1310,8 +1305,7 @@ function Ensure-RancherDesktopConfig {
   # live (restarting the backend if it has to).
   $rdRunning = Get-Process | Where-Object { $_.Name -like "*rancher*desktop*" }
   if ($rdRunning) {
-    # rdctl reports progress on stderr, which 5.1 turns into a terminating error
-    # under "Stop"; failures are caught through $LASTEXITCODE below instead.
+    # Failures are caught through $LASTEXITCODE below, not as errors.
     $ErrorActionPreference = "Continue"
     # Not (Get-Command ...).Source: StrictMode throws on the property of a $null.
     $rdctlCmd = Get-Command rdctl -ErrorAction SilentlyContinue
@@ -1344,29 +1338,17 @@ function Ensure-RancherDesktopConfig {
   $settings = Get-Content $settingsPath -Raw | ConvertFrom-Json
   $changed = $false
 
-  # Container engine (moby = Docker-compatible)
-  if ($null -eq $settings.containerEngine) {
-    $settings | Add-Member -NotePropertyName "containerEngine" -NotePropertyValue ([PSCustomObject]@{}) -Force
-  }
-  if ($settings.containerEngine.name -ne $RdConfig.containerEngine) {
-    $settings.containerEngine.name = $RdConfig.containerEngine
-    $changed = $true
-  }
+  # Container engine (moby = Docker-compatible). Set-JsonPathValue creates a
+  # missing object on the way, which strict mode would otherwise throw on.
+  if (Set-JsonPathValue $settings @("containerEngine", "name") $RdConfig.containerEngine) { $changed = $true }
 
   # Kubernetes, only when enforced ($null leaves it to you)
   if ($null -ne $RdConfig.kubernetesEnabled) {
-    if ($null -eq $settings.kubernetes) {
-      $settings | Add-Member -NotePropertyName "kubernetes" -NotePropertyValue ([PSCustomObject]@{}) -Force
-    }
-    if ($settings.kubernetes.enabled -ne $RdConfig.kubernetesEnabled) {
-      $settings.kubernetes.enabled = $RdConfig.kubernetesEnabled
-      $changed = $true
-    }
+    if (Set-JsonPathValue $settings @("kubernetes", "enabled") ([bool]$RdConfig.kubernetesEnabled)) { $changed = $true }
   }
 
   if ($changed) {
     Write-Host "→ Writing Rancher Desktop settings: $settingsPath" -ForegroundColor Cyan
-    # No BOM: Windows PowerShell 5.1's Set-Content -Encoding UTF8 writes one.
     [IO.File]::WriteAllText($settingsPath, ($settings | ConvertTo-Json -Depth 20), [Text.UTF8Encoding]::new($false))
     Write-Host "✓ Rancher Desktop configured (applies when it next starts)." -ForegroundColor Green
   } else {
@@ -1432,77 +1414,6 @@ function Ensure-ClaudeCode {
   }
 }
 
-# OpenCode (opencode.ai), from the same native build its installer script fetches:
-# the npm registry's @opencode/cli-windows-<arch> tarball, holding one opencode.exe.
-# That script needs Git Bash on Windows, so the few steps it takes are done here,
-# plus a check of the tarball against the registry's sha512 integrity, which the
-# script skips. The target follows its rules: arm64 on ARM, else x64, and the
-# "baseline" x64 build on a CPU without AVX2. Per-user like Claude Code.
-# Install-OpenCodeRelease is repeated in update-windows.ps1 — keep the two in step.
-function Install-OpenCodeRelease {
-  param([Parameter(Mandatory)][string]$BinDir)
-  $meta = Invoke-RestMethod -Uri "https://opencode.ai/update/api/latest/cli/npm" -UseBasicParsing
-  $version = $meta.version
-  $scope = "$($meta.metadata.package)" -replace '/cli$', ''
-  if (-not $version -or -not $scope) { throw "Could not read the latest OpenCode version from opencode.ai" }
-
-  $arch = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString()
-  $target = if ($arch -eq "Arm64") { "windows-arm64" } else { "windows-x64" }
-  if ($target -eq "windows-x64") {
-    if (-not ("Devbox.CpuFeatures" -as [type])) {
-      Add-Type -Namespace Devbox -Name CpuFeatures -MemberDefinition `
-        '[DllImport("kernel32.dll")] public static extern bool IsProcessorFeaturePresent(int feature);'
-    }
-    if (-not [Devbox.CpuFeatures]::IsProcessorFeaturePresent(40)) { $target = "$target-baseline" }   # 40 = AVX2
-  }
-
-  $pkg = Invoke-RestMethod -Uri "https://registry.npmjs.org/$scope%2fcli-$target/$version" -UseBasicParsing
-  $integrity = "$($pkg.dist.integrity)"
-  if ($integrity -notmatch '^sha512-(.+)$') { throw "No sha512 integrity for $scope/cli-$target@$version" }
-  $expected = ([System.Convert]::FromBase64String($Matches[1]) | ForEach-Object { $_.ToString("x2") }) -join ''
-
-  $tmp = Join-Path $env:TEMP "opencode-$version-$PID"
-  New-Item -ItemType Directory -Path $tmp -Force | Out-Null
-  try {
-    $tgz = Join-Path $tmp "cli.tgz"
-    Invoke-WebRequest -Uri $pkg.dist.tarball -OutFile $tgz -UseBasicParsing
-    $actual = (Get-FileHash -Path $tgz -Algorithm SHA512).Hash.ToLowerInvariant()
-    if ($actual -ne $expected) { throw "OpenCode $version download failed its sha512 check" }
-    # tar.exe (bsdtar) ships with Windows 10 1803+; System32 so Git's GNU tar,
-    # which reads C: as a remote host, cannot win the PATH lookup.
-    & "$env:SystemRoot\System32\tar.exe" -xzf $tgz -C $tmp
-    if ($LASTEXITCODE -ne 0) { throw "Extracting OpenCode $version failed (tar exit $LASTEXITCODE)" }
-    New-Item -ItemType Directory -Path $BinDir -Force | Out-Null
-    # Fails while opencode.exe runs (Windows locks it) — the error says so.
-    Move-Item -Path (Join-Path $tmp "package\bin\opencode.exe") -Destination (Join-Path $BinDir "opencode.exe") -Force
-  } finally {
-    Remove-Item -Path $tmp -Recurse -Force -ErrorAction SilentlyContinue
-  }
-  return $version
-}
-
-function Ensure-OpenCode {
-  $binDir = Join-Path $env:USERPROFILE ".opencode\bin"
-  $exe = Join-Path $binDir "opencode.exe"
-  if (Test-Path $exe) {
-    $ver = (& $exe --version 2>$null | Select-Object -First 1)
-    Write-Host "✓ OpenCode already installed ($ver)" -ForegroundColor Green
-  } else {
-    Write-Host "→ Installing OpenCode (native build)" -ForegroundColor Cyan
-    $ver = Install-OpenCodeRelease -BinDir $binDir
-    Write-Host "✓ OpenCode $ver installed — run 'opencode', then /connect to sign in" -ForegroundColor Green
-  }
-
-  $userPath = [System.Environment]::GetEnvironmentVariable("Path", "User")
-  if (@("$userPath" -split ';') -contains $binDir) {
-    Write-Host "✓ $binDir already on user PATH" -ForegroundColor Green
-  } else {
-    Write-Host "→ Adding $binDir to user PATH" -ForegroundColor Cyan
-    [System.Environment]::SetEnvironmentVariable("Path", ("$userPath".TrimEnd(';') + ";$binDir"), "User")
-    $env:Path += ";$binDir"
-  }
-}
-
 # The T3 Code CLI's background service (`t3 up` / `t3 service install`) as found
 # on this machine: a per-user scheduled task running
 # <home>\runtime\versions\<v>\t3.exe __service-launcher --base-dir <home>.
@@ -1550,200 +1461,6 @@ function Remove-T3CliService {
   }
 }
 
-# Node comes from fnm, as on the WSL side (ensure_node): client repos pin their own
-# Node (.nvmrc / .node-version / package.json engines) and fnm switches on `cd`.
-# NodeMajorVersion is only the default. Versions install side by side, so bumping
-# the pin and rerunning adds the new major; moving the default onto it is reported,
-# not done, since every shell outside a pinned project would change underneath you.
-#
-# npm globals go to one prefix shared by every version. fnm gives each version its
-# own, so globals would otherwise vanish on every patch update and inside any
-# project that selects another Node. %APPDATA%\npm is where the Node MSI put them,
-# so globals from an MSI-era install carry straight over.
-function Ensure-Node {
-  param(
-    [Parameter(Mandatory=$true)][int]$MajorVersion,
-    [string]$NpmGlobalPrefix,
-    [ValidateSet("ask", "yes", "no")][string]$MigrateLegacy = "ask"
-  )
-  if (-not $NpmGlobalPrefix) { $NpmGlobalPrefix = Join-Path $env:APPDATA "npm" }
-
-  Install-WingetPackage -Id "Schniz.fnm"
-  $env:Path = [System.Environment]::GetEnvironmentVariable("Path", "Machine") + ";" +
-              [System.Environment]::GetEnvironmentVariable("Path", "User")
-  if (-not (Test-Command "fnm")) {
-    Write-Warning "fnm not on PATH after install. Open a new terminal and rerun setup."
-    return
-  }
-
-  $snippet = @'
-
-# --- devbox: fnm (managed block) ---
-# Node version manager. --use-on-cd switches Node on entering a directory that
-# carries .nvmrc / .node-version / package.json engines; elsewhere the fnm default
-# applies. The bash/zsh counterpart is the "devbox: fnm" block in setup-ubuntu.sh.
-if (Get-Command fnm -ErrorAction SilentlyContinue) {
-  fnm env --use-on-cd --shell powershell | Out-String | Invoke-Expression
-}
-# --- end devbox block ---
-'@
-  foreach ($t in Get-PowerShellProfileTargets) {
-    Set-ManagedProfileBlock -Path $t.Profile -Marker "fnm" -Snippet $snippet -Label "fnm"
-  }
-
-  # This session is not a profile-loaded shell, so activate fnm here too.
-  fnm env --shell powershell | Out-String | Invoke-Expression
-
-  if (@(fnm list) -match "^\* v$MajorVersion\.") {
-    Write-Host "✓ node $MajorVersion.x already installed (fnm)" -ForegroundColor Green
-  } else {
-    Write-Host "→ Installing Node.js $MajorVersion.x (fnm)" -ForegroundColor Cyan
-    fnm install $MajorVersion
-    if ($LASTEXITCODE -ne 0) { throw "fnm install $MajorVersion failed (exit $LASTEXITCODE)" }
-  }
-
-  # `fnm install` makes the first version it installs the default; after that the
-  # default only moves when asked.
-  $default = @(fnm list) | ForEach-Object { if ($_ -match '(v\d+\.\d+\.\d+).*\bdefault\b') { $Matches[1] } } | Select-Object -First 1
-  if (-not $default) {
-    Write-Host "→ Setting fnm default to $MajorVersion.x" -ForegroundColor Cyan
-    fnm default $MajorVersion
-  } elseif ($default -like "v$MajorVersion.*") {
-    Write-Host "✓ fnm default is $default" -ForegroundColor Green
-  } else {
-    Write-Warning "fnm default is $default, pin is $MajorVersion.x — move it with: fnm default $MajorVersion"
-  }
-  # Re-evaluate: the multishell link made above predates any default.
-  fnm env --shell powershell | Out-String | Invoke-Expression
-
-  # Read from ~/.npmrc: npm refuses `npm config get prefix` ("protected").
-  $npmrc = Join-Path $env:USERPROFILE ".npmrc"
-  $prefixLine = "prefix=$NpmGlobalPrefix"
-  if ((Test-Path $npmrc) -and (@(Get-Content $npmrc) -contains $prefixLine)) {
-    Write-Host "✓ npm global prefix is $NpmGlobalPrefix" -ForegroundColor Green
-  } else {
-    Write-Host "→ Setting npm global prefix to $NpmGlobalPrefix (~/.npmrc)" -ForegroundColor Cyan
-    New-Item -ItemType Directory -Path $NpmGlobalPrefix -Force | Out-Null
-    npm config set prefix $NpmGlobalPrefix
-  }
-  # On Windows the global bin directory IS the prefix. The MSI put it on the user
-  # PATH; a machine that never had the MSI needs it added.
-  $userPath = [System.Environment]::GetEnvironmentVariable("Path", "User")
-  if (@($userPath -split ';') -contains $NpmGlobalPrefix) {
-    Write-Host "✓ $NpmGlobalPrefix already on user PATH" -ForegroundColor Green
-  } else {
-    Write-Host "→ Adding $NpmGlobalPrefix to user PATH" -ForegroundColor Cyan
-    [System.Environment]::SetEnvironmentVariable("Path", ($userPath.TrimEnd(';') + ";$NpmGlobalPrefix"), "User")
-    $env:Path += ";$NpmGlobalPrefix"
-  }
-
-  # Earlier Node installs fnm supersedes. Both put node.exe on the machine PATH,
-  # which WSL inherits through interop, so a leftover one also leaks into every
-  # Linux shell. Each removal asks first (MigrateLegacy); the audit reports
-  # whatever is left. MSI-era globals need no moving — %APPDATA%\npm is already
-  # the shared prefix — but nvm-windows keeps its globals inside each version.
-  $confirm = {
-    param([string]$Question)
-    switch ($MigrateLegacy) {
-      "yes" { return $true }
-      "no"  { Write-Host "  skipped (MigrateLegacyNode = no)"; return $false }
-    }
-    if ([Console]::IsInputRedirected) {
-      Write-Warning "No terminal to prompt on — skipped (set MigrateLegacyNode = 'yes' to run unattended)"
-      return $false
-    }
-    $reply = Read-Host "  $Question [y/N]"
-    if ($reply -match '^[yY]$') { return $true }
-    Write-Host "  skipped"
-    return $false
-  }
-
-  if ($env:NVM_HOME) {
-    $nvmModules = if ($env:NVM_SYMLINK) { Join-Path $env:NVM_SYMLINK "node_modules" } else { $null }
-    $nvmGlobals = @()
-    if ($nvmModules -and (Test-Path $nvmModules)) {
-      foreach ($d in Get-ChildItem $nvmModules -Directory) {
-        if ($d.Name -in @("npm", "corepack")) { continue }
-        if ($d.Name.StartsWith("@")) {
-          $nvmGlobals += Get-ChildItem $d.FullName -Directory | ForEach-Object { "$($d.Name)/$($_.Name)" }
-        } else { $nvmGlobals += $d.Name }
-      }
-    }
-    Write-Host "→ nvm-windows still installed ($env:NVM_HOME)$(if ($nvmGlobals) { "; its globals: $($nvmGlobals -join ' ')" })" -ForegroundColor Cyan
-    if (& $confirm "Reinstall its globals under fnm and uninstall nvm-windows?") {
-      # Uninstall only once every global made it across: nvm-windows takes its
-      # node_modules with it, so a failed reinstall would lose the package.
-      $notMoved = @()
-      foreach ($g in $nvmGlobals) {
-        if (-not (Test-Path (Join-Path $NpmGlobalPrefix "node_modules\$g"))) {
-          npm install -g $g
-          if ($LASTEXITCODE -ne 0) { $notMoved += $g }
-        }
-      }
-      if ($notMoved) {
-        Write-Warning "Could not reinstall under fnm: $($notMoved -join ' '). nvm-windows is kept; fix that and rerun setup."
-        $script:FailedInstalls += "nvm-windows globals ($($notMoved -join ' '))"
-      } else {
-        winget uninstall --id CoreyButler.NVMforWindows -e --silent --disable-interactivity
-        if ($LASTEXITCODE -eq 0) {
-          Write-Host "✓ nvm-windows removed — open a new terminal to drop it from PATH" -ForegroundColor Green
-        } else {
-          Write-Warning "winget could not uninstall nvm-windows (exit $LASTEXITCODE) — remove it from Settings → Apps"
-        }
-      }
-    }
-  }
-
-  if (Test-Path (Join-Path $env:ProgramFiles "nodejs\node.exe")) {
-    $msiIds = @("OpenJS.NodeJS.LTS", "OpenJS.NodeJS") | Where-Object {
-      (winget list --id $_ -e --accept-source-agreements 2>$null | Out-String) -match [regex]::Escape($_)
-    }
-    Write-Host "→ The Node.js MSI is still installed alongside fnm ($env:ProgramFiles\nodejs)" -ForegroundColor Cyan
-    if (-not $msiIds) {
-      Write-Warning "winget does not track it — remove it from Settings → Apps → Installed apps"
-    } elseif (& $confirm "Uninstall it ($($msiIds -join ', '))? Globals in $NpmGlobalPrefix stay.") {
-      $left = @()
-      foreach ($id in $msiIds) {
-        winget uninstall --id $id -e --silent --disable-interactivity
-        if ($LASTEXITCODE -ne 0) { $left += $id }
-      }
-      if ($left) {
-        Write-Warning "winget could not uninstall $($left -join ', ') — remove it from Settings → Apps"
-      } else {
-        Write-Host "✓ Node.js MSI removed" -ForegroundColor Green
-      }
-    }
-  }
-
-  # Keep the `npm install -g` call below literal, not built from a variable —
-  # audit-windows.ps1 regexes it out as the expected set of npm globals.
-  if (Test-Path (Join-Path $NpmGlobalPrefix "node_modules\npm-check-updates")) {
-    Write-Host "✓ ncu already installed" -ForegroundColor Green
-  } else {
-    Write-Host "→ Installing ncu (npm-check-updates)" -ForegroundColor Cyan
-    npm install -g npm-check-updates
-    if ($LASTEXITCODE -eq 0) {
-      Write-Host "✓ ncu installed" -ForegroundColor Green
-    } else {
-      $script:FailedInstalls += "npm-check-updates (npm exit $LASTEXITCODE)"
-    }
-  }
-
-  # Node stopped bundling corepack in 25; repos that pin pnpm/yarn through
-  # packageManager still expect it. Installed, not enabled — as setup-ubuntu.sh.
-  if (Test-Path (Join-Path $NpmGlobalPrefix "node_modules\corepack")) {
-    Write-Host "✓ corepack already installed" -ForegroundColor Green
-  } else {
-    Write-Host "→ Installing corepack (no longer bundled with Node 25+)" -ForegroundColor Cyan
-    npm install -g corepack
-    if ($LASTEXITCODE -eq 0) {
-      Write-Host "✓ corepack installed" -ForegroundColor Green
-    } else {
-      $script:FailedInstalls += "corepack (npm exit $LASTEXITCODE)"
-    }
-  }
-}
-
 function Ensure-GitSetting {
   param(
     [Parameter(Mandatory=$true)][string]$Key,
@@ -1767,8 +1484,7 @@ function Ensure-GitIdentity {
   $email = $GitConfig.UserEmail
   if (-not $email) { $email = git config --global --get user.email }
   if (-not $email) {
-    # try/catch: on a non-domain account whoami writes an error to stderr, which
-    # Windows PowerShell 5.1 turns into a terminating error under "Stop".
+    # try/catch: on a non-domain account whoami fails; that just means no UPN.
     try {
       $upn = "$(whoami.exe /upn 2>$null | Select-Object -First 1)".Trim()
       if ($upn -match '^[^@\s]+@[^@\s]+\.[^@\s]+$') {
@@ -1843,23 +1559,6 @@ function Set-UserEnvVar {
   Set-Item -Path "Env:$Name" -Value $Value   # current session
 }
 
-# yazi detects mime types with file(1), which Windows lacks; upstream's only
-# recommended source is the one Git for Windows bundles, named via YAZI_FILE_ONE.
-# Runs after the Git install, whose PATH entry this session may not see yet —
-# hence the Program Files fallback.
-function Ensure-YaziFileOne {
-  $roots = @()
-  $git = Get-Command git -ErrorAction SilentlyContinue
-  if ($git) { $roots += Split-Path (Split-Path $git.Source) }   # <root>\cmd\git.exe
-  $roots += Join-Path $env:ProgramFiles "Git"
-  $file = $roots | ForEach-Object { Join-Path $_ "usr\bin\file.exe" } | Where-Object { Test-Path $_ } | Select-Object -First 1
-  if (-not $file) {
-    Write-Host "⚠ Git's file.exe not found — yazi cannot detect mime types until YAZI_FILE_ONE is set" -ForegroundColor Yellow
-    return
-  }
-  Set-UserEnvVar -Name "YAZI_FILE_ONE" -Value $file
-}
-
 # EDITOR/VISUAL for everything that honours them, plus git's own key.
 function Ensure-DefaultEditor {
   param([Parameter(Mandatory=$true)][string]$Editor)
@@ -1914,22 +1613,6 @@ function Enable-LongPaths {
   Write-Host "✓ Long path support enabled." -ForegroundColor Green
 }
 
-function Enable-OpenSSHAgent {
-  $svc = Get-Service -Name "ssh-agent" -ErrorAction SilentlyContinue
-  if (-not $svc) {
-    Write-Warning "OpenSSH Authentication Agent service not found. Enable OpenSSH Client in Settings → Optional Features, then rerun."
-    return
-  }
-  if ($svc.StartType -eq "Automatic" -and $svc.Status -eq "Running") {
-    Write-Host "✓ OpenSSH Authentication Agent already running (Automatic)." -ForegroundColor Green
-    return
-  }
-  Write-Host "→ Setting OpenSSH Authentication Agent to Automatic and starting it." -ForegroundColor Cyan
-  Set-Service -Name "ssh-agent" -StartupType Automatic
-  Start-Service -Name "ssh-agent"
-  Write-Host "✓ OpenSSH Authentication Agent enabled." -ForegroundColor Green
-}
-
 # Windows' own sudo (11 24H2+), so a normal terminal can run the devbox scripts
 # elevated. Only switched on when off: a mode the user picked stays. Called by its
 # full path — a scoop/gsudo `sudo` earlier on PATH takes other arguments.
@@ -1960,6 +1643,7 @@ function Ensure-Sudo {
 
 $script:currentStep = 0
 $script:totalSteps  = 0
+$script:DistroInstalled = $false   # set by Ensure-WSL; the end of the run says what to do next
 
 # No Write-Progress: its bar stays up while winget/npm write, and when their
 # output scrolls the window the bar puts back the stale text it drew over.
@@ -2021,8 +1705,9 @@ Assert-Admin
 Ensure-Winget
 
 # Pre-compute total step count for progress display
-$totalSteps = 4  # always: detect resources, install apps, configure WSL, apply system settings
-if ($Config.Fonts.Count -gt 0)    { $totalSteps++ }
+$totalSteps = 4  # always: detect resources, install apps, apply system settings, configure WSL
+if ($Config.NerdFont)             { $totalSteps++ }
+if ($Config.ExcludeWslFromDefender) { $totalSteps++ }
 if ($Config.CloudCLIs.Count -gt 0) { $totalSteps++ }
 if ($Config.WindowsTerminal.Configure) { $totalSteps++ }
 if ($Config.Starship.Configure)   { $totalSteps++ }
@@ -2043,9 +1728,7 @@ if (-not $Config.WslConfig.memory)     { $Config.WslConfig.memory     = "$($allo
 if (-not $Config.WslConfig.processors) { $Config.WslConfig.processors = $alloc.CPUs }
 
 Show-Progress "Installing apps"
-# Before any installs: Ensure-Node's `npm install -g` would otherwise fill an npm
-# cache on C:, and the first pass on a fresh machine exits for the WSL reboot
-# before it reaches the system settings at the end.
+# Before any installs, so nothing fills an npm/NuGet cache on C: first.
 if ($Config.DevDrivePackageCaches.Configure) { Ensure-DevDrivePackageCaches -Spec $Config.DevDrivePackageCaches }
 if ($Config.InstallPowerShell7)     { Install-WingetPackage -Id "Microsoft.PowerShell" }
 if ($Config.InstallVSCode)          { Install-WingetPackage -Id "Microsoft.VisualStudioCode" }
@@ -2060,31 +1743,20 @@ if ($Config.InstallGit) {
   Install-WingetPackage -Id "Git.Git"
   if ($Config.GitConfig.Configure) { Ensure-WindowsGitConfig -GitConfig $Config.GitConfig }
 }
-if ($Config.CliTools -contains "sxyazi.yazi") { Ensure-YaziFileOne }
 if ($Config.Editor)                 { Ensure-DefaultEditor -Editor $Config.Editor }
-if ($Config.InstallNode)            { Ensure-Node -MajorVersion $Config.NodeMajorVersion -NpmGlobalPrefix $Config.NpmGlobalPrefix -MigrateLegacy $Config.MigrateLegacyNode }
 if ($Config.InstallAzureFunctionsCoreTools) { Install-WingetPackage -Id "Microsoft.Azure.FunctionsCoreTools" }
 if ($Config.InstallAspire)           { Install-WingetPackage -Id "Microsoft.Aspire" }
 if ($Config.InstallClaudeCode)      { Ensure-ClaudeCode }
 if ($Config.InstallCodex)           { Install-WingetPackage -Id "OpenAI.Codex" }
-if ($Config.InstallOpenCode)        { Ensure-OpenCode }
 if ($Config.InstallT3Code)          { Install-WingetPackage -Id "T3Tools.T3Code"; Remove-T3CliService }
 
-if ($Config.Fonts.Count -gt 0) {
-  Show-Progress "Installing fonts"
-  foreach ($font in $Config.Fonts) {
-    $nf = $Config.NerdFont
-    if ($nf -and $font -eq $nf.PackageId -and $nf.DownloadUrl -and $nf.FaceCandidates.Count -gt 0) {
-      Install-NerdFontArchive `
-        -PackageId $font `
-        -DownloadUrl $nf.DownloadUrl `
-        -FontFaces $nf.FaceCandidates `
-        -ArchiveFilter $nf.ArchiveFilter | Out-Null
-      continue
-    }
-
-    Install-WingetPackage -Id $font
-  }
+if ($Config.NerdFont) {
+  Show-Progress "Installing the Nerd Font"
+  Install-NerdFontArchive `
+    -PackageId $Config.NerdFont.PackageId `
+    -DownloadUrl $Config.NerdFont.DownloadUrl `
+    -FontFaces $Config.NerdFont.FaceCandidates `
+    -ArchiveFilter $Config.NerdFont.ArchiveFilter | Out-Null
 }
 
 if ($Config.CloudCLIs.Count -gt 0) {
@@ -2093,11 +1765,23 @@ if ($Config.CloudCLIs.Count -gt 0) {
   Ensure-AzureCliSettings -Spec $Config.AzureCli -CloudCLIs $Config.CloudCLIs
 }
 
+# Before WSL: neither depends on it, and a first pass on a fresh machine ends at
+# the WSL reboot.
+Show-Progress "Applying system settings"
+if ($Config.EnableLongPaths)        { Enable-LongPaths }
+if ($Config.SudoMode)               { Ensure-Sudo -Mode $Config.SudoMode }
+
 Show-Progress "Configuring WSL"
 if ($Config.EnsureWSL) {
   Ensure-WSL -DistroName $Config.UbuntuDistroName -DefaultVersion $Config.WslDefaultVersion
 }
 Ensure-WSLConfigFile -WslConfig $Config.WslConfig
+
+# After WSL: the exclusions are the distros' disk folders.
+if ($Config.ExcludeWslFromDefender) {
+  Show-Progress "Excluding WSL disks from Defender"
+  Add-WslDefenderExclusion
+}
 
 # After WSL: the default profile is the distro's, which exists only once it is installed.
 if ($Config.WindowsTerminal.Configure) {
@@ -2137,13 +1821,16 @@ if ($Config.RancherDesktopConfig.Configure) {
   Ensure-RancherDesktopConfig -RdConfig $Config.RancherDesktopConfig
 }
 
-Show-Progress "Applying system settings"
-if ($Config.EnableLongPaths)        { Enable-LongPaths }
-if ($Config.EnableOpenSSHAgent)     { Enable-OpenSSHAgent }
-if ($Config.ExcludeWslFromDefender) { Add-WslDefenderExclusion }
-if ($Config.SudoMode)               { Ensure-Sudo -Mode $Config.SudoMode }
-
 $exitCode = Complete-FailedInstallsReport
 if ($exitCode -ne 0) { exit $exitCode }
 Write-Host "`nDone." -ForegroundColor Green
 Write-Host "Tip: Apply WSL resource changes (Rancher Desktop's too) with: wsl --shutdown" -ForegroundColor Cyan
+if ($script:DistroInstalled) {
+  Write-Host @"
+
+Next: launch $($Config.UbuntuDistroName) once (wsl -d $($Config.UbuntuDistroName)) to create your UNIX user, then inside WSL run:
+  bash setup-ubuntu.sh
+Git name/email auto-detect from the Windows (Entra) user. To override:
+  export GIT_NAME="Your Name"; export GIT_EMAIL="your@email.com"
+"@ -ForegroundColor Yellow
+}

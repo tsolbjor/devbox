@@ -10,9 +10,6 @@ $Config = @{
   UpdateWSL          = $true   # wsl --update — WSL kernel/runtime
   UpdatePSModules    = $false  # Update-Module — all installed PowerShell modules (slow, low payoff)
   WingetUpgradeAll   = $true   # winget upgrade --all
-  UpdateNode         = $true   # latest patch of the fnm default Node major (fnm itself rides winget)
-  UpdateNpmGlobals   = $true   # reinstall outdated npm globals (npm outdated -g) if npm is available
-  UpdateOpenCode     = $true   # OpenCode — not in winget; reinstalls the native build when a newer one is out
 }
 
 # =========================
@@ -66,11 +63,8 @@ function Test-Command($Name) {
 function Update-WindowsOS {
   if (-not (Get-Module -ListAvailable -Name PSWindowsUpdate)) {
     Write-Host "→ Installing PSWindowsUpdate module" -ForegroundColor Cyan
-    # Windows PowerShell 5.1 defaults to TLS 1.0, which PSGallery rejects; and a
-    # fresh box has no NuGet provider and an untrusted gallery — all of which turn
-    # into prompts or hard failures. Handle them non-interactively.
-    [Net.ServicePointManager]::SecurityProtocol =
-      [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+    # A fresh box has no NuGet provider and an untrusted gallery, which turn into
+    # prompts or hard failures. Handle them non-interactively.
     if (-not (Get-PackageProvider -Name NuGet -ErrorAction SilentlyContinue)) {
       Install-PackageProvider -Name NuGet -MinimumVersion 2.8.5.201 -Force -Scope CurrentUser | Out-Null
     }
@@ -131,8 +125,8 @@ function Ensure-Winget {
 }
 
 # Run a native command, echoing its output live while keeping it for inspection.
-# stderr merges into the stream as text: under "Stop", Windows PowerShell 5.1
-# turns the first stderr line of a 2>&1 into a terminating error.
+# stderr merges into the stream as text, with "Continue" so no stderr line can
+# stop the run.
 function Invoke-NativeCaptured {
   param([Parameter(Mandatory=$true)][scriptblock]$Command)
   $ErrorActionPreference = "Continue"
@@ -251,178 +245,10 @@ function Invoke-Unelevated {
   }
 }
 
-# Put fnm and its default Node on PATH for this session (see Ensure-Node in setup).
-function Enable-Fnm {
-  if (-not (Test-Command "fnm")) { return $false }
-  fnm env --shell powershell | Out-String | Invoke-Expression
-  return $true
-}
-
-# The newest patch of the default major. The replaced patch is uninstalled: it was
-# only ever the default, and projects asking for the major resolve to the new one.
-# Majors never move here — change NodeMajorVersion in setup-windows.ps1 for that.
-function Update-Node {
-  if (-not (Enable-Fnm)) {
-    Write-Host "✓ fnm not installed, skipping" -ForegroundColor Green
-    return
-  }
-  $current = @(fnm list) | ForEach-Object { if ($_ -match '(v\d+\.\d+\.\d+).*\bdefault\b') { $Matches[1] } } | Select-Object -First 1
-  if (-not $current) {
-    Write-Host "✓ no fnm default set, skipping" -ForegroundColor Green
-    return
-  }
-  $major = ($current.TrimStart('v') -split '\.')[0]
-  $latest = @(fnm ls-remote) | ForEach-Object { if ($_ -match "^(v$major\.\d+\.\d+)") { $Matches[1] } } | Select-Object -Last 1
-  if (-not $latest -or $latest -eq $current) {
-    Write-Host "✓ node $current is the latest $major.x" -ForegroundColor Green
-    return
-  }
-  Write-Host "→ Updating node $current → $latest" -ForegroundColor Cyan
-  fnm install $latest
-  if ($LASTEXITCODE -ne 0) { throw "fnm install $latest failed (exit $LASTEXITCODE)" }
-  fnm default $latest
-  if ($LASTEXITCODE -ne 0) { throw "fnm default $latest failed (exit $LASTEXITCODE)" }
-  Write-Host "✓ node now $latest (fnm default)" -ForegroundColor Green
-  # Fails with "Access is denied" while a node.exe from it still runs (an editor's
-  # language server, a dev server); the new default is in place either way.
-  fnm uninstall $current
-  if ($LASTEXITCODE -ne 0) {
-    Write-Host "⚠ could not remove node $current (still in use?) — close what runs it, then: fnm uninstall $current" -ForegroundColor Yellow
-  }
-}
-
-function Update-NpmGlobals {
-  [void](Enable-Fnm)
-  if (-not (Test-Command "npm")) {
-    Write-Host "✓ npm not found, skipping global npm package updates." -ForegroundColor Green
-    return
-  }
-  # Not `npm update -g`: it rebuilds the ideal tree of every global, re-resolving each
-  # transitive dependency against the registry even when nothing changed — minutes for
-  # a global with a large tree. `npm outdated -g` answers the same question in seconds;
-  # only the outdated packages are then reinstalled, at `wanted`, which for a global is
-  # what `npm update -g` would move it to. It exits 1 whenever something is outdated,
-  # so the JSON is the result, not the exit code.
-  $json = $null
-  try {
-    $ErrorActionPreference = "Continue"
-    $json = (npm outdated -g --json 2>$null) | Out-String
-    $exit = $LASTEXITCODE
-  } finally { $ErrorActionPreference = "Stop" }
-  if ($exit -gt 1 -or $json -notmatch '^\s*\{') { throw "npm outdated -g failed (exit $exit)" }
-  $outdated = $json | ConvertFrom-Json
-  $specs = @(foreach ($p in $outdated.PSObject.Properties) {
-    $v = $p.Value
-    if (-not $v.PSObject.Properties['current'] -or -not $v.current -or $v.current -eq $v.wanted) { continue }
-    # A linked package (npm link) is a working copy, not something to replace from the registry.
-    if ($v.PSObject.Properties['location'] -and $v.location -and (Test-Path -LiteralPath $v.location)) {
-      if ((Get-Item -LiteralPath $v.location -Force).LinkType) { continue }
-    }
-    "$($p.Name)@$($v.wanted)"
-  })
-  if (-not $specs) {
-    Write-Host "✓ global npm packages up to date" -ForegroundColor Green
-    return
-  }
-  Write-Host "→ Updating global npm packages: $($specs -join ' ')" -ForegroundColor Cyan
-  $out = Invoke-NativeCaptured { npm install -g @specs }
-  if ($LASTEXITCODE -ne 0) { throw "npm install -g $($specs -join ' ') failed (exit $LASTEXITCODE)" }
-  # npm runs no install script it has not been told to allow (allow-scripts), and
-  # only warns. A package whose postinstall fetches its binary (azure-functions-
-  # core-tools, esbuild) then keeps the old one or none. Allowing them is a trust
-  # decision about third-party code, so name them rather than allow them here.
-  $skipped = @($out | ForEach-Object {
-    if ($_ -match '^npm warn install-scripts\s+(?<pkg>(@[^/\s]+/)?[^@\s]+)@\S+ \(') { $Matches.pkg }
-  } | Select-Object -Unique)
-  if ($skipped) {
-    # The globals that pull them in — the packages a reinstall has to name.
-    $tops = @()
-    try {
-      $ErrorActionPreference = "Continue"
-      $tree = (npm ls -g --json @skipped 2>$null) | Out-String | ConvertFrom-Json
-      if ($tree.PSObject.Properties['dependencies']) { $tops = @($tree.dependencies.PSObject.Properties.Name) }
-    } catch { }
-    finally { $ErrorActionPreference = "Stop" }
-    if (-not $tops) { $tops = $skipped }
-    Write-Host "⚠ npm skipped the install scripts of: $($skipped -join ', ')" -ForegroundColor Yellow
-    Write-Host "  Globals that use them may be incomplete. To allow the scripts once and reinstall:" -ForegroundColor Yellow
-    Write-Host "    npm install -g --allow-scripts=$($skipped -join ',') $($tops -join ' ')" -ForegroundColor Yellow
-    Write-Host "  or allow them for every global install: npm config set allow-scripts=$($skipped -join ',') --location=user" -ForegroundColor Yellow
-  } else {
-    Write-Host "✓ global npm packages up to date" -ForegroundColor Green
-  }
-}
-
 $script:currentStep = 0
 $script:totalSteps  = 0
 
-# OpenCode is no winget package (see Ensure-OpenCode in setup-windows.ps1), so
-# `winget upgrade --all` never sees it. Same download as setup: the function
-# below is a copy of setup-windows.ps1's — keep the two in step.
-function Install-OpenCodeRelease {
-  param([Parameter(Mandatory)][string]$BinDir)
-  $meta = Invoke-RestMethod -Uri "https://opencode.ai/update/api/latest/cli/npm" -UseBasicParsing
-  $version = $meta.version
-  $scope = "$($meta.metadata.package)" -replace '/cli$', ''
-  if (-not $version -or -not $scope) { throw "Could not read the latest OpenCode version from opencode.ai" }
-
-  $arch = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString()
-  $target = if ($arch -eq "Arm64") { "windows-arm64" } else { "windows-x64" }
-  if ($target -eq "windows-x64") {
-    if (-not ("Devbox.CpuFeatures" -as [type])) {
-      Add-Type -Namespace Devbox -Name CpuFeatures -MemberDefinition `
-        '[DllImport("kernel32.dll")] public static extern bool IsProcessorFeaturePresent(int feature);'
-    }
-    if (-not [Devbox.CpuFeatures]::IsProcessorFeaturePresent(40)) { $target = "$target-baseline" }   # 40 = AVX2
-  }
-
-  $pkg = Invoke-RestMethod -Uri "https://registry.npmjs.org/$scope%2fcli-$target/$version" -UseBasicParsing
-  $integrity = "$($pkg.dist.integrity)"
-  if ($integrity -notmatch '^sha512-(.+)$') { throw "No sha512 integrity for $scope/cli-$target@$version" }
-  $expected = ([System.Convert]::FromBase64String($Matches[1]) | ForEach-Object { $_.ToString("x2") }) -join ''
-
-  $tmp = Join-Path $env:TEMP "opencode-$version-$PID"
-  New-Item -ItemType Directory -Path $tmp -Force | Out-Null
-  try {
-    $tgz = Join-Path $tmp "cli.tgz"
-    Invoke-WebRequest -Uri $pkg.dist.tarball -OutFile $tgz -UseBasicParsing
-    $actual = (Get-FileHash -Path $tgz -Algorithm SHA512).Hash.ToLowerInvariant()
-    if ($actual -ne $expected) { throw "OpenCode $version download failed its sha512 check" }
-    # tar.exe (bsdtar) ships with Windows 10 1803+; System32 so Git's GNU tar,
-    # which reads C: as a remote host, cannot win the PATH lookup.
-    & "$env:SystemRoot\System32\tar.exe" -xzf $tgz -C $tmp
-    if ($LASTEXITCODE -ne 0) { throw "Extracting OpenCode $version failed (tar exit $LASTEXITCODE)" }
-    New-Item -ItemType Directory -Path $BinDir -Force | Out-Null
-    # Fails while opencode.exe runs (Windows locks it) — the error says so.
-    Move-Item -Path (Join-Path $tmp "package\bin\opencode.exe") -Destination (Join-Path $BinDir "opencode.exe") -Force
-  } finally {
-    Remove-Item -Path $tmp -Recurse -Force -ErrorAction SilentlyContinue
-  }
-  return $version
-}
-
-function Update-OpenCode {
-  $binDir = Join-Path $env:USERPROFILE ".opencode\bin"
-  $exe = Join-Path $binDir "opencode.exe"
-  if (-not (Test-Path $exe)) {
-    Write-Host "✓ OpenCode not installed, skipping" -ForegroundColor Green
-    return
-  }
-  # `opencode --version` may carry a name or a leading v; trim as its installer does.
-  $current = "$(& $exe --version 2>$null | Select-Object -First 1)".Trim()
-  $current = ($current -split '\s+')[-1] -replace '^v', ''
-  $latest = (Invoke-RestMethod -Uri "https://opencode.ai/update/api/latest/cli/npm" -UseBasicParsing).version
-  if (-not $latest) { throw "Could not read the latest OpenCode version from opencode.ai" }
-  if ($current -eq $latest) {
-    Write-Host "✓ OpenCode already at latest ($current)" -ForegroundColor Green
-    return
-  }
-  Write-Host "→ Updating OpenCode: $current → $latest" -ForegroundColor Cyan
-  $ver = Install-OpenCodeRelease -BinDir $binDir
-  Write-Host "✓ OpenCode updated to $ver" -ForegroundColor Green
-}
-
-# No Write-Progress: its bar stays up while winget/npm write, and when their
+# No Write-Progress: its bar stays up while winget writes, and when its
 # output scrolls the window the bar puts back the stale text it drew over.
 function Show-Progress {
   param([Parameter(Mandatory=$true)][string]$Status)
@@ -462,9 +288,6 @@ if ($Config.UpdateStoreApps)  { $totalSteps++ }
 if ($Config.UpdateWSL)        { $totalSteps++ }
 if ($Config.UpdatePSModules)  { $totalSteps++ }
 if ($Config.WingetUpgradeAll) { $totalSteps++ }
-if ($Config.UpdateNode)       { $totalSteps++ }
-if ($Config.UpdateNpmGlobals) { $totalSteps++ }
-if ($Config.UpdateOpenCode)   { $totalSteps++ }
 $script:totalSteps = $totalSteps
 
 if ($Config.UpdateWindowsOS)  { Invoke-Step "Installing Windows Updates"       { Update-WindowsOS } }
@@ -473,10 +296,6 @@ if ($Config.UpdateStoreApps)  { Invoke-Step "Triggering Microsoft Store updates"
 if ($Config.UpdateWSL)        { Invoke-Step "Updating WSL"                      { Update-WSL } }
 if ($Config.UpdatePSModules)  { Invoke-Step "Updating PowerShell modules"      { Update-PSModules } }
 if ($Config.WingetUpgradeAll) { Invoke-Step "Upgrading all winget packages"    { Update-WingetAll } }
-# After winget: that is what updates fnm itself.
-if ($Config.UpdateNode)       { Invoke-Step "Updating Node (fnm)"              { Update-Node } }
-if ($Config.UpdateNpmGlobals) { Invoke-Step "Updating global npm packages"     { Update-NpmGlobals } }
-if ($Config.UpdateOpenCode)   { Invoke-Step "Updating OpenCode"                { Update-OpenCode } }
 
 Show-Progress "Done"
 if ($script:failures.Count -gt 0) {

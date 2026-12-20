@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # Frees disk space by clearing caches that tools rebuild on their own: package
-# caches, IDE indexes, downloaded test browsers, apt's .deb archive and, with
+# caches, mise's cache, IDE indexes, apt's .deb archive and, with
 # --docker, unused Docker images and build cache. Nothing here is a project
 # file, an app's settings or history. Each item shows its size and asks first.
 #
@@ -18,6 +18,7 @@ NPM_CACHE_DIR="${NPM_CACHE_DIR:-$HOME/.npm}"   # npm config get cache
 CLEAN_NUGET="${CLEAN_NUGET:-true}"             # dotnet nuget locals all --clear
 DOTNET_INSTALL_DIR="${DOTNET_INSTALL_DIR:-$HOME/.dotnet}"   # keep in step with setup-ubuntu.sh
 CLEAN_UV="${CLEAN_UV:-true}"                   # uv cache clean
+CLEAN_MISE="${CLEAN_MISE:-true}"               # mise cache clear (downloaded tool archives, version lists)
 CLEAN_APT="${CLEAN_APT:-true}"                 # apt-get clean (downloaded .deb files)
 CLEAN_JETBRAINS="${CLEAN_JETBRAINS:-true}"     # caches/ and index/ of each IDE under ~/.cache/JetBrains
 CLEAN_DOCKER="${CLEAN_DOCKER:-false}"          # --docker: stopped containers, unused images, build cache
@@ -29,12 +30,12 @@ CLEAN_DOCKER="${CLEAN_DOCKER:-false}"          # --docker: stopped containers, u
 # workspace state. CLEAN_JETBRAINS clears only its caches/ and index/.
 declare -A CACHE_DIRS=(
   [puppeteer]="Chrome builds puppeteer downloaded; the next npm install of puppeteer fetches one again"
-  [ms-playwright]="Playwright browsers. NOT fetched again by itself: run 'npx playwright install' in each repo that needs them"
   [pip]="pip's download cache"
   [go-build]="Go build cache"
   [yarn]="Yarn's package cache"
 )
-# Not uv: CLEAN_UV clears it through its own command, which respects uv's lock.
+# Not uv or mise: CLEAN_UV / CLEAN_MISE clear them through their own commands.
+# Not ms-playwright: its browsers are not fetched again by themselves.
 
 MIN_KIB="${MIN_KIB:-102400}"                   # skip items smaller than this (100 MB)
 ASSUME_YES="${ASSUME_YES:-false}"              # --yes: take every prompt as yes
@@ -153,6 +154,8 @@ clean_nuget() {
 
 clean_uv() { uv cache clean >/dev/null; }
 
+clean_mise() { mise cache clear; }
+
 clean_apt() { sudo apt-get clean; }
 
 jetbrains_dirs() {
@@ -209,6 +212,11 @@ done
 if [[ "$CLEAN_UV" == "true" ]] && command -v uv >/dev/null 2>&1; then
   offer "uv cache" "$(kib_of "$(uv cache dir 2>/dev/null)")" \
     "Downloaded Python packages; uv fetches them again when needed." clean_uv
+fi
+
+if [[ "$CLEAN_MISE" == "true" ]] && command -v mise >/dev/null 2>&1; then
+  offer "mise cache" "$(kib_of "$(mise cache path 2>/dev/null)")" \
+    "Downloaded tool archives and version lists; installed tools are kept, mise downloads again only for a new version." clean_mise
 fi
 
 if [[ "$CLEAN_APT" == "true" ]]; then

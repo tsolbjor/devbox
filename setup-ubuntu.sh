@@ -64,8 +64,9 @@ INSTALL_MISE="${INSTALL_MISE:-true}"              # per-folder environment: a tr
                                                   # Also installs the CLI tools below (k9s, stern, starship,
                                                   # zoxide, delta, …): without mise they are skipped (ADR 0005)
 MISE_MIN_VERSION="${MISE_MIN_VERSION:-2026.11.1}"  # older mise cannot read lockfile revision 4
-INSTALL_1PASSWORD_CLI="${INSTALL_1PASSWORD_CLI:-true}"  # `op`, from 1Password's apt repo. On WSL it cannot reach the
-                                                  # Windows desktop app; use op.exe for that (docs/ubuntu.md)
+INSTALL_1PASSWORD_CLI="${INSTALL_1PASSWORD_CLI:-auto}"  # `op`, from 1Password's apt repo — auto: on native only. On
+                                                  # WSL `op` is the Windows op.exe (OP_USE_WINDOWS_EXE), which
+                                                  # unlocks through the Windows app; a Linux `op` cannot reach it
 INSTALL_1PASSWORD_APP="${INSTALL_1PASSWORD_APP:-auto}"  # 1Password desktop app, same repo — auto: on native only;
                                                   # on WSL the Windows app is the one to use (setup-windows.ps1)
 OP_USE_WINDOWS_EXE="${OP_USE_WINDOWS_EXE:-true}"   # on WSL, `op` → the Windows op.exe when it is on PATH, so it
@@ -91,17 +92,15 @@ INSTALL_ATUIN="${INSTALL_ATUIN:-true}"              # zsh history in SQLite with
                                                     # ghost text that prefer this directory, then this repo
 DEFAULT_EDITOR="${DEFAULT_EDITOR-micro}"            # EDITOR/VISUAL in the shell config (git, yazi, crontab -e);
                                                     # an EDITOR already exported earlier wins. Empty = leave unset
-INSTALL_ZSH_PLUGINS="${INSTALL_ZSH_PLUGINS:-true}"  # zsh-autosuggestions + zsh-syntax-highlighting
 INSTALL_OMZ="${INSTALL_OMZ:-true}"                  # oh-my-zsh: framework only (completion, git aliases,
                                                     # tab-title support). Starship stays the prompt, so
                                                     # ZSH_THEME is forced empty — see ensure_omz.
 OMZ_PLUGINS="${OMZ_PLUGINS:-git fzf-tab zsh-autosuggestions zsh-syntax-highlighting}"
 # fzf-tab replaces the Tab completion menu with fzf (fuzzy filter + preview). It has to
 # load after compinit but before the plugins that wrap widgets, hence its place above.
-# Plugins omz loads from its own custom/plugins clones (upstream tracks newer than apt —
-# the apt zsh-autosuggestions is 0.7.0 and suggests less). Cloned by ensure_omz, pulled by
-# update-ubuntu.sh. ensure_zsh_plugins falls back to the apt packages when a clone is
-# absent, and never sources one that omz already loads.
+# Plugins omz loads from its own custom/plugins clones — the only source of them (the
+# apt zsh-autosuggestions is 0.7.0 and stops drawing inline suggestions in this stack).
+# Cloned by ensure_omz, pulled by update-ubuntu.sh.
 OMZ_CUSTOM_PLUGINS=(
   "zsh-autosuggestions https://github.com/zsh-users/zsh-autosuggestions"
   "zsh-syntax-highlighting https://github.com/zsh-users/zsh-syntax-highlighting"
@@ -122,11 +121,8 @@ INSTALL_NODE="${INSTALL_NODE:-true}"             # Node via mise (per-project ve
 NODE_MAJOR_VERSION="${NODE_MAJOR_VERSION:-26}"   # default Node major. Active LTS since Oct 2026 (24 is in
                                                  # maintenance to Apr 2028); CI's check-pins.sh says when
                                                  # to move. https://nodejs.org/en/about/previous-releases
-FNM_DIR="${FNM_DIR:-$HOME/.local/share/fnm}"     # where earlier setups put fnm; removed once mise provides Node
 NPM_GLOBAL_PREFIX="${NPM_GLOBAL_PREFIX:-$HOME/.local}"   # npm -g target shared by all Node versions;
                                                          # binaries land in $NPM_GLOBAL_PREFIX/bin
-MIGRATE_LEGACY_NODE="${MIGRATE_LEGACY_NODE:-ask}"      # ask | yes | no — move off apt nodejs / NodeSource / nvm
-                                                         # and old root-owned npm globals (see migrate_legacy_node)
 
 # Agentic CLIs.
 # Claude Code comes from its own installer (ensure_claude_code) and needs no Node.
@@ -147,27 +143,19 @@ INSTALL_CLAUDE_CODE="${INSTALL_CLAUDE_CODE:-true}"   # `claude` — native insta
 INSTALL_CODEX="${INSTALL_CODEX:-true}"               # `codex`  — @openai/codex
 INSTALL_OPENCODE="${INSTALL_OPENCODE:-true}"         # `opencode` — opencode.ai native binary
 INSTALL_T3_CODE="${INSTALL_T3_CODE:-auto}"           # `t3`     — T3 Code CLI/server (t3.codes) — auto: on native only
-MIGRATE_WSL_T3_CODE="${MIGRATE_WSL_T3_CODE:-ask}"    # ask | yes | no — on WSL, `t3 uninstall` a CLI install left by
-                                                     # an earlier setup (threads in ~/.t3/userdata are kept)
 CONFIGURE_WSL_CONF="${CONFIGURE_WSL_CONF:-auto}"   # merge /etc/wsl.conf — auto: on WSL only
 WSL_ENABLE_SYSTEMD="${WSL_ENABLE_SYSTEMD:-true}"   # requires Windows 11 22H2+ / WSL 2.0
 SET_ZSH_DEFAULT="${SET_ZSH_DEFAULT:-true}"
 SET_GIT_DEFAULTS="${SET_GIT_DEFAULTS:-true}"
-GIT_SIGN_COMMITS="${GIT_SIGN_COMMITS:-false}"     # SSH-sign commits/tags through an agent (ADR 0008: off by
-                                                  # default; true also turns on the key and agent below)
+GIT_SIGN_COMMITS="${GIT_SIGN_COMMITS:-false}"     # SSH-sign commits/tags (ADR 0008: off by default). Git signs
+                                                  # through whatever agent the session has (ssh-agent, 1Password)
 ENSURE_SSH_KEY="${ENSURE_SSH_KEY:-$GIT_SIGN_COMMITS}"   # the key that signs commits (ADR 0008) — created with a
                                                   # passphrase, so only in a terminal; git logs in over HTTPS
-ADD_SSH_KEY_PASSPHRASE="${ADD_SSH_KEY_PASSPHRASE:-ask}"   # ask | yes | no — offer `ssh-keygen -p` for an existing
-                                                          # key that has no passphrase (never changed silently)
-ENSURE_SSH_AGENT="${ENSURE_SSH_AGENT:-$GIT_SIGN_COMMITS}"   # a systemd user ssh-agent (devbox-ssh-agent.service) that the
-                                                  # rc points SSH_AUTH_SOCK at, unless the session has an agent
 INSTALL_DOTNET="${INSTALL_DOTNET:-true}"
 DOTNET_SDK_VERSION="${DOTNET_SDK_VERSION:-10.0}"  # current LTS, supported to Nov 2028. 8.0 is the previous
                                                   # LTS and leaves support Nov 2026; https://dotnet.microsoft.com/download
 DOTNET_INSTALL_DIR="${DOTNET_INSTALL_DIR:-$HOME/.dotnet}"   # SDKs from dotnet-install.sh, newest feature band
                                                             # (see ensure_dotnet — Ubuntu's apt feed has 1xx only)
-MIGRATE_APT_DOTNET="${MIGRATE_APT_DOTNET:-ask}"   # ask | yes | no — purge apt dotnet-sdk-* once its SDKs
-                                                  # are reinstalled in DOTNET_INSTALL_DIR (see migrate_apt_dotnet)
 INSTALL_ASPIRE="${INSTALL_ASPIRE:-true}"          # `aspire` CLI from aspire.dev (needs a .NET SDK to run an AppHost)
 INSTALL_AZD="${INSTALL_AZD:-true}"                # `azd` — Azure Developer CLI; provisions and deploys an Aspire AppHost
 AZD_USE_AZ_CLI_AUTH="${AZD_USE_AZ_CLI_AUTH:-true}"  # azd signs in through az (auth.useAzCliAuth), so it follows the
@@ -188,6 +176,33 @@ SSH_KEY_PATH="${SSH_KEY_PATH:-$HOME/.ssh/id_ed25519}"
 # =========================
 # IMPLEMENTATION
 # =========================
+
+# The commands setup provides outside mise on this machine, one per line, with the
+# `auto` settings already resolved (call after detect_devbox_env). Printed by
+# `--expected-clis` for audit-ubuntu.sh; the mise tools are in --render-mise. An
+# explicit table rather than one parsed out of the install steps: each line is
+# flag(s) → command(s), and apt base packages appear only where the command is
+# named differently (ripgrep → rg) or comes from a shim (fd, bat).
+expected_clis() {
+  local mise_node=false
+  [[ "$INSTALL_MISE" == "true" && "$INSTALL_NODE" == "true" ]] && mise_node=true
+  printf '%s\n' git zsh rg fd gpg
+  [[ "$INSTALL_BAT" == "true" ]]             && echo bat
+  [[ "$INSTALL_AZURE_CLI" == "true" ]]       && echo az
+  [[ "$INSTALL_MISE" == "true" ]]            && echo mise
+  [[ "$INSTALL_1PASSWORD_CLI" == "true" ]]   && echo op
+  [[ "$INSTALL_1PASSWORD_APP" == "true" ]]   && echo 1password
+  [[ "$mise_node" == "true" ]]               && printf '%s\n' node npm
+  [[ "$mise_node" == "true" && "$INSTALL_CODEX" == "true" ]] && echo codex
+  [[ "$INSTALL_CLAUDE_CODE" == "true" ]]     && echo claude
+  [[ "$INSTALL_OPENCODE" == "true" ]]        && echo opencode
+  [[ "$INSTALL_T3_CODE" == "true" ]]         && echo t3
+  [[ "$INSTALL_DOTNET" == "true" ]]          && echo dotnet
+  [[ "$INSTALL_ASPIRE" == "true" ]]          && echo aspire
+  [[ "$INSTALL_AZD" == "true" ]]             && echo azd
+  [[ "$INSTALL_PYTHON" == "true" ]]          && printf '%s\n' python3 pipx uv
+  return 0
+}
 
 CURRENT_STEP=0
 TOTAL_STEPS=0
@@ -252,6 +267,7 @@ detect_devbox_env() {
   esac
   resolve_auto CONFIGURE_WSL_CONF
   resolve_auto USE_WINDOWS_GCM
+  resolve_auto_native INSTALL_1PASSWORD_CLI
   resolve_auto_native INSTALL_1PASSWORD_APP
   resolve_auto_native INSTALL_T3_CODE
 }
@@ -314,9 +330,9 @@ detect_windows_git_identity() {
 
 # HTTPS remotes authenticate through the Windows Git Credential Manager that Git
 # for Windows ships (setup-windows.ps1 installs it): browser/Entra sign-in, tokens
-# kept in the Windows credential store, one login shared by both sides. The SSH
-# key below still covers GitHub over SSH; Azure DevOps clients mostly hand out
-# HTTPS URLs, which is where this earns its place.
+# kept in the Windows credential store, one login shared by both sides. Azure
+# DevOps clients mostly hand out HTTPS URLs; an existing git@ remote keeps working
+# with whatever SSH setup you have — setup's own SSH key only signs commits.
 # Git for Windows has moved GCM between toolchain folders (mingw64 → ucrt64; ARM
 # builds use clangarm64), so look in each rather than pin one path. Prints the
 # first hit, or nothing. `--find-gcm` exposes this to audit-ubuntu.sh.
@@ -363,7 +379,6 @@ ensure_git_credential_manager() {
 ensure_ssh_key() {
   if [[ -f "$SSH_KEY_PATH" ]]; then
     echo "✓ SSH key exists: $SSH_KEY_PATH"
-    ensure_ssh_key_passphrase
     return
   fi
   if [[ ! -t 0 ]]; then
@@ -375,70 +390,6 @@ ensure_ssh_key() {
   chmod 700 "$(dirname "$SSH_KEY_PATH")"
   ssh-keygen -t "$SSH_KEY_TYPE" -f "$SSH_KEY_PATH" -C "$GIT_EMAIL"
   echo "✓ Created SSH key"
-}
-
-# Earlier setups made the key with an empty passphrase, so anyone who can read the
-# file can sign as you. Offered, never done silently.
-ensure_ssh_key_passphrase() {
-  # Loads with an empty passphrase → it has none.
-  ssh-keygen -y -P "" -f "$SSH_KEY_PATH" >/dev/null 2>&1 || return 0
-  echo "⚠ $SSH_KEY_PATH has no passphrase — anyone who can read it can sign commits as you"
-  if [[ ! -t 0 ]]; then
-    echo "  no terminal to type one in — run: ssh-keygen -p -f $SSH_KEY_PATH"
-    return 0
-  fi
-  confirm_migrate "Add a passphrase now (ssh-keygen -p)?" ADD_SSH_KEY_PASSPHRASE || return 0
-  ssh-keygen -p -f "$SSH_KEY_PATH"
-}
-
-# The agent git signs through (ADR 0008). A user unit of devbox's own rather than
-# the ssh-agent.service openssh-client ships, which starts only in an X11 session.
-# The socket sits at a fixed path in $XDG_RUNTIME_DIR, so the generated rc can
-# point SSH_AUTH_SOCK at it whatever started it.
-SSH_AGENT_UNIT="devbox-ssh-agent.service"
-SSH_AGENT_SOCKET_NAME="devbox-ssh-agent.socket"
-
-render_ssh_agent_unit() {
-  cat <<UNIT
-# Generated by devbox (setup-ubuntu.sh) and rewritten on every run: edits here are lost.
-[Unit]
-Description=SSH agent that git signs commits through (devbox)
-
-[Service]
-Type=simple
-ExecStartPre=/bin/rm -f %t/$SSH_AGENT_SOCKET_NAME
-ExecStart=/usr/bin/ssh-agent -D -a %t/$SSH_AGENT_SOCKET_NAME
-
-[Install]
-WantedBy=default.target
-UNIT
-}
-
-ensure_ssh_agent() {
-  if ! systemctl --user show-environment >/dev/null 2>&1; then
-    echo "⚠ No systemd user session here — no ssh-agent service. Signing needs an agent: eval \"\$(ssh-agent)\" && ssh-add"
-    return
-  fi
-  local unit="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/$SSH_AGENT_UNIT" tmp
-  tmp="$(mktemp)"
-  render_ssh_agent_unit > "$tmp"
-  if [[ -f "$unit" ]] && cmp -s "$tmp" "$unit"; then
-    rm -f "$tmp"
-    echo "✓ $unit current"
-  else
-    echo "→ Writing $unit"
-    mkdir -p "$(dirname "$unit")"
-    mv "$tmp" "$unit"
-    systemctl --user daemon-reload
-    systemctl --user try-restart "$SSH_AGENT_UNIT"
-  fi
-  if systemctl --user is-enabled --quiet "$SSH_AGENT_UNIT" && systemctl --user is-active --quiet "$SSH_AGENT_UNIT"; then
-    echo "✓ ssh-agent service running"
-  else
-    echo "→ Starting the ssh-agent user service"
-    systemctl --user enable --now "$SSH_AGENT_UNIT"
-    echo "✓ ssh-agent service running"
-  fi
 }
 
 ensure_command() {
@@ -480,6 +431,18 @@ ini_set() {
   mv "$tmp" "$file"
 }
 
+# The value of `key` under [section] of an INI file, or nothing.
+ini_get() {
+  [[ -f "$1" ]] || return 0
+  awk -v sec="$2" -v key="$3" '
+    function trim(s) { gsub(/^[[:space:]]+|[[:space:]]+$/, "", s); return s }
+    /^[[:space:]]*\[.*\][[:space:]]*$/ { s = trim($0); insec = (trim(substr(s, 2, length(s) - 2)) == sec); next }
+    insec && index($0, "=") && trim(substr($0, 1, index($0, "=") - 1)) == key {
+      print trim(substr($0, index($0, "=") + 1)); exit
+    }
+  ' "$1"
+}
+
 # Merged key by key, never written wholesale: /etc/wsl.conf also carries settings
 # this script does not own — notably `[user] default=<name>`, which the first-run
 # setup of the newer tar-based WSL distros writes there. Dropping that line makes
@@ -488,7 +451,10 @@ ensure_wsl_conf() {
   local conf="/etc/wsl.conf" tmp changed=false
   tmp="$(mktemp)"
   if [[ -f "$conf" ]]; then cp "$conf" "$tmp"; fi
-  ini_set "$tmp" automount options metadata && changed=true
+  # metadata is what devbox needs; other mount options you added (umask=22, …) stay.
+  if [[ ",$(ini_get "$tmp" automount options | tr -d '" ')," != *,metadata,* ]]; then
+    ini_set "$tmp" automount options metadata && changed=true
+  fi
   if [[ "$WSL_ENABLE_SYSTEMD" == "true" ]]; then
     ini_set "$tmp" boot systemd true && changed=true
   fi
@@ -516,9 +482,13 @@ apt_repo_present() {
 # (aka.ms/InstallAzureCLIDeb) does it, so a machine set up either way ends up with
 # the same files. update-ubuntu.sh's apt upgrade keeps it current. An az from
 # somewhere else (pip, a venv) is left alone rather than shadowed by a second one.
+# The Windows az that WSL's interop puts on PATH (/mnt/c/...) does not count: it
+# cannot read this distro's AZURE_CONFIG_DIR, so a fresh distro still gets Linux az.
 ensure_azure_cli() {
-  if ensure_command az && ! is_pkg_installed azure-cli; then
-    echo "✓ az already installed, not from apt ($(command -v az)) — left as it is"
+  local az
+  az="$(type -P az 2>/dev/null || true)"
+  if [[ -n "$az" && "$az" != /mnt/* ]] && ! is_pkg_installed azure-cli; then
+    echo "✓ az already installed, not from apt ($az) — left as it is"
     return
   fi
   if ! is_pkg_installed azure-cli && ! apt_repo_present "packages.microsoft.com/repos/azure-cli"; then
@@ -574,8 +544,7 @@ ensure_mise() {
 # replaces verified nothing. Every tool is named in full rather than by mise's
 # short name, which can mean another project: mise's `kubelogin` is int128's OIDC
 # plugin, not Azure's Entra one that AKS kubeconfigs exec.
-# Each entry: flag | tool | version | binaries it provides (for the audit's shadow
-# check and the cleanup of copies earlier setups wrote).
+# Each entry: flag | tool | version | binaries it provides (for the audit's shadow check).
 MISE_TOOL_SPECS=(
   "INSTALL_KUBECTL|aqua:kubernetes/kubectl|${KUBECTL_VERSION#v}|kubectl"
   "INSTALL_HELM|aqua:helm/helm|latest|helm"
@@ -599,30 +568,6 @@ MISE_TOOL_SPECS=(
 )
 MISE_TOOLS_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/mise/conf.d/devbox.toml"
 
-# Where earlier setups put these tools, before they came from mise. Removed once
-# mise provides the tool: /usr/local/bin sits on PATH ahead of nothing mise
-# controls, and a stale copy there would keep answering in scripts that never
-# load the shell config.
-LEGACY_RELEASE_BINS=(
-  /usr/local/bin/kubelogin /usr/local/bin/kubectx /usr/local/bin/kubens
-  /usr/local/bin/k9s /usr/local/bin/stern /usr/local/bin/delta /usr/local/bin/lazygit
-  /usr/local/bin/glow /usr/local/bin/yq /usr/local/bin/sops /usr/local/bin/yazi
-  /usr/local/bin/ya /usr/local/bin/atuin
-  "$HOME/.local/bin/zoxide" "$HOME/.local/bin/starship"
-)
-
-# The apt packages earlier setups installed these tools from, each with the source
-# list and keyring setup added for it: purged, and the files removed, once mise
-# provides the tool. Left in place they would keep a second copy current (and
-# kubectl's source pins a minor). Each entry: package | binary | files.
-LEGACY_APT_TOOLS=(
-  "kubectl|kubectl|/etc/apt/sources.list.d/kubernetes.list /etc/apt/keyrings/kubernetes-apt-keyring.gpg"
-  "helm|helm|/etc/apt/sources.list.d/helm-stable-debian.list /usr/share/keyrings/helm.gpg"
-  "tofu|tofu|/etc/apt/sources.list.d/opentofu.list /etc/apt/keyrings/opentofu.gpg /etc/apt/keyrings/opentofu-repo.gpg"
-  "gh|gh|/etc/apt/sources.list.d/github-cli.list /usr/share/keyrings/githubcli-archive-keyring.gpg"
-  "eza|eza|/etc/apt/sources.list.d/gierens.list /etc/apt/keyrings/gierens.gpg"
-)
-
 mise_shims_dir() {
   printf '%s\n' "${MISE_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/mise}/shims"
 }
@@ -631,7 +576,7 @@ render_mise_tools() {
   local spec flag tool version bins
   cat <<'HEADER'
 # Generated by devbox (setup-ubuntu.sh) and rewritten on every run: edits here are lost.
-# The CLI tools devbox installs through mise (ADR 0005). update-ubuntu.sh moves the
+# The CLI tools devbox installs through mise. update-ubuntu.sh moves the
 # `latest` ones with `mise upgrade`. Your own global tools go in
 # ~/.config/mise/config.toml, which mise reads alongside this file.
 HEADER
@@ -692,9 +637,10 @@ ensure_mise_tools() {
   # the GitHub API for `latest`; the anonymous limit is shared behind a NAT, so a
   # token goes along when one is to hand: GITHUB_TOKEN, else `gh auth token`.
   if [[ -z "$token" ]] && ensure_command gh; then token="$(gh auth token 2>/dev/null || true)"; fi
-  missing=$(cd "$HOME" && GITHUB_TOKEN="$token" mise ls --missing --json 2>/dev/null \
-    | jq -r --arg f "$file" 'to_entries[] | select(any(.value[]; .source.path == $f)) | .key' || true)
-  if [[ -z "$missing" ]]; then
+  if ! missing=$(cd "$HOME" && GITHUB_TOKEN="$token" mise ls --missing --json 2>/dev/null \
+    | jq -r --arg f "$file" 'to_entries[] | select(any(.value[]; .source.path == $f)) | .key'); then
+    echo "⚠ could not list mise's missing tools (mise ls --missing failed) — run: mise install"
+  elif [[ -z "$missing" ]]; then
     echo "✓ mise tools installed"
   else
     echo "→ Installing with mise: $(echo "$missing" | tr '\n' ' ')"
@@ -705,32 +651,6 @@ ensure_mise_tools() {
 
   # The rest of this run uses them (starship preset, atuin import, delta).
   case ":$PATH:" in *":$(mise_shims_dir):"*) ;; *) PATH="$(mise_shims_dir):$PATH"; export PATH ;; esac
-
-  local path bin
-  for path in "${LEGACY_RELEASE_BINS[@]}"; do
-    [[ -e "$path" ]] || continue
-    bin="$(basename "$path")"
-    (cd "$HOME" && mise which "$bin" >/dev/null 2>&1) || continue
-    echo "→ Removing $path — mise provides $bin now"
-    if [[ "$path" == /usr/local/* ]]; then sudo rm -f "$path"; else rm -f "$path"; fi
-  done
-
-  local entry pkg files file leftover
-  for entry in "${LEGACY_APT_TOOLS[@]}"; do
-    IFS='|' read -r pkg bin files <<<"$entry"
-    leftover=()
-    for file in $files; do [[ -e "$file" ]] && leftover+=("$file"); done
-    is_pkg_installed "$pkg" || (( ${#leftover[@]} )) || continue
-    (cd "$HOME" && mise which "$bin" >/dev/null 2>&1) || continue
-    if is_pkg_installed "$pkg"; then
-      echo "→ Removing the apt $pkg — mise provides $bin now"
-      sudo apt-get purge -y "$pkg"
-    fi
-    if (( ${#leftover[@]} )); then
-      echo "→ Removing the $pkg apt source: ${leftover[*]}"
-      sudo rm -f "${leftover[@]}"
-    fi
-  done
 }
 
 # 1Password's own apt repo, laid out as their install docs do it: keyring, source,
@@ -757,9 +677,9 @@ ensure_1password_apt_repo() {
   sudo apt-get update -y
 }
 
-# The 1Password CLI (`op`). On WSL this Linux `op` cannot talk to the 1Password
-# desktop app on Windows; it still works with `op signin` or a service account
-# token, and op.exe covers the app integration (docs/ubuntu.md).
+# The 1Password CLI (`op`) — native Ubuntu only by default (INSTALL_1PASSWORD_CLI=auto):
+# on WSL this Linux `op` cannot talk to the 1Password app on Windows, so the
+# generated rc points `op` at the Windows op.exe instead (OP_USE_WINDOWS_EXE).
 ensure_1password_cli() {
   if ensure_command op && ! is_pkg_installed 1password-cli; then
     echo "✓ op already installed, not from apt ($(command -v op)) — left as it is"
@@ -812,116 +732,10 @@ node_default_major() {
   sed -n 's/^node = "\([^"]*\)".*/\1/p' "$NODE_DEFAULT_FILE" 2>/dev/null | head -1
 }
 
-# The version fnm's `default` alias points at (e.g. v24.21.0), or nothing: what a
-# machine moving off fnm ran, kept as its mise default.
-fnm_default_version() {
-  local link
-  link="$(readlink "$FNM_DIR/aliases/default" 2>/dev/null)" || return 0
-  basename "$(dirname "$link")"
-}
-
 # Looked up on disk, not through `npm root -g`: npm masks path segments that look
 # like tokens (a UUID in the path prints as ***), which breaks any comparison.
 npm_global_installed() {
   [[ -d "$NPM_GLOBAL_PREFIX/lib/node_modules/$1" ]]
-}
-
-
-# Earlier Node installs mise supersedes: apt's nodejs, NodeSource, nvm, and globals
-# in the root-owned prefix those used. Each is left alone unless you say so —
-# purging apt's nodejs takes its reverse dependencies with it, and the nvm lines
-# are your own rc edits — so every step asks first (MIGRATE_LEGACY_NODE: ask |
-# yes | no). audit-ubuntu.sh reports whatever is left as drift.
-#
-# The mode comes from the variable named by $2 (default MIGRATE_LEGACY_NODE), so
-# migrate_apt_dotnet asks the same way under MIGRATE_APT_DOTNET.
-confirm_migrate() {
-  local reply var="${2:-MIGRATE_LEGACY_NODE}"
-  case "${!var}" in
-    yes) return 0 ;;
-    no)  echo "  skipped ($var=no)"; return 1 ;;
-  esac
-  if [[ ! -t 0 ]]; then
-    echo "  ⚠ no terminal to prompt on — skipped ($var=yes to run unattended)"
-    return 1
-  fi
-  read -r -p "  $1 [y/N] " reply || return 1
-  [[ "$reply" == "y" || "$reply" == "Y" ]] || { echo "  skipped"; return 1; }
-}
-
-# Package names installed in a node_modules dir, scoped ones as @scope/name.
-list_global_pkgs() {
-  local dir="$1" entry sub
-  for entry in "$dir"/*; do
-    [[ -d "$entry" ]] || continue
-    case "${entry##*/}" in
-      npm|corepack) ;;
-      @*) for sub in "$entry"/*; do [[ -d "$sub" ]] && echo "${entry##*/}/${sub##*/}"; done ;;
-      *)  echo "${entry##*/}" ;;
-    esac
-  done
-}
-
-migrate_legacy_node() {
-  local dir bin pkgs pkg rc apt_pkgs n
-
-  # 1. Globals first, while their old Node still exists to have installed them:
-  #    reinstall each into NPM_GLOBAL_PREFIX under mise's Node, then drop the old copy and
-  #    its bin links. Nothing is lost — anything you had, you keep.
-  for dir in /usr/local/lib/node_modules /usr/lib/node_modules; do
-    [[ "$dir" == "$NPM_GLOBAL_PREFIX/lib/node_modules" ]] && continue
-    mapfile -t pkgs < <(list_global_pkgs "$dir")
-    [[ ${#pkgs[@]} -gt 0 ]] || continue
-    bin="${dir%/lib/node_modules}/bin"
-    echo "→ npm globals in the old root-owned prefix $dir: ${pkgs[*]}"
-    if confirm_migrate "Reinstall them into $NPM_GLOBAL_PREFIX and remove the old copies?"; then
-      for pkg in "${pkgs[@]}"; do
-        npm_global_installed "$pkg" || npm install -g "$pkg"
-        sudo find "$bin" -maxdepth 1 -type l -lname "*node_modules/$pkg/*" -delete
-        sudo rm -rf "${dir:?}/$pkg"
-      done
-      sudo find "$dir" -mindepth 1 -maxdepth 1 -type d -name '@*' -empty -delete
-      hash -r
-      echo "✓ globals moved to $NPM_GLOBAL_PREFIX"
-    fi
-  done
-
-  # 2. nvm: its rc lines (backed up first) and its directory. mise's shims already
-  #    wins PATH, so this only buys back the shell-startup time.
-  local nvm_rcs=()
-  for rc in "$HOME/.bashrc" "$HOME/.zshrc"; do
-    [[ -f "$rc" ]] && grep -q 'NVM_DIR' "$rc" && nvm_rcs+=("$rc")
-  done
-  if [[ ${#nvm_rcs[@]} -gt 0 || -d "$HOME/.nvm" ]]; then
-    echo "→ nvm still installed${nvm_rcs[*]:+ and loaded from ${nvm_rcs[*]##*/}}"
-    if confirm_migrate "Remove the NVM_DIR lines and ~/.nvm?"; then
-      for rc in "${nvm_rcs[@]}"; do
-        cp "$rc" "$rc.devbox-nvm.bak"
-        sed -i '/NVM_DIR/d' "$rc"
-        echo "✓ nvm lines removed from $(basename "$rc") (backup: $(basename "$rc").devbox-nvm.bak)"
-      done
-      rm -rf "$HOME/.nvm"
-      echo "✓ ~/.nvm removed — open a new shell to drop it from PATH"
-    fi
-  fi
-
-  # 3. apt's nodejs (Ubuntu archive or NodeSource) and the NodeSource source.
-  #    Purging nodejs also purges what depends on it (npm, apt builds of eslint,
-  #    webpack, …), so the prompt states how many packages go.
-  mapfile -t apt_pkgs < <(dpkg-query -W -f='${db:Status-Status} ${Package}\n' nodejs npm nodejs-doc libnode-dev 2>/dev/null \
-    | awk '$1 == "installed" {print $2}')
-  if [[ ${#apt_pkgs[@]} -gt 0 || -f /etc/apt/sources.list.d/nodesource.list ]]; then
-    n=""
-    # grep -c prints 0 itself on no match; `|| true` only stops pipefail aborting.
-    [[ ${#apt_pkgs[@]} -gt 0 ]] && n=$(apt-get -s purge "${apt_pkgs[@]}" 2>/dev/null | grep -c '^Purg' || true)
-    echo "→ apt Node still installed: ${apt_pkgs[*]:-(none)}${n:+ — purging removes $n package(s)}$([[ -f /etc/apt/sources.list.d/nodesource.list ]] && echo ', plus the NodeSource repo')"
-    if confirm_migrate "Purge them?"; then
-      [[ ${#apt_pkgs[@]} -gt 0 ]] && sudo apt-get purge -y "${apt_pkgs[@]}"
-      sudo rm -f /etc/apt/sources.list.d/nodesource.list /etc/apt/keyrings/nodesource.gpg
-      hash -r
-      echo "✓ apt Node removed (leftover libraries: sudo apt-get autoremove)"
-    fi
-  fi
 }
 
 ensure_node() {
@@ -931,17 +745,13 @@ ensure_node() {
   fi
   case ":$PATH:" in *":$(mise_shims_dir):"*) ;; *) PATH="$(mise_shims_dir):$PATH"; export PATH ;; esac
 
-  local default from=""
+  local default
   if [[ -f "$NODE_DEFAULT_FILE" ]]; then
     echo "✓ $NODE_DEFAULT_FILE sets the default Node"
   else
-    default="$NODE_MAJOR_VERSION"
-    # A machine moving off fnm keeps the major it ran; moving it is --pins' call.
-    from="$(fnm_default_version)"; from="${from#v}"; from="${from%%.*}"
-    [[ -n "$from" ]] && default="$from"
-    echo "→ Writing $NODE_DEFAULT_FILE (default Node ${default}${from:+, the major fnm ran})"
+    echo "→ Writing $NODE_DEFAULT_FILE (default Node $NODE_MAJOR_VERSION)"
     mkdir -p "$(dirname "$NODE_DEFAULT_FILE")"
-    render_node_default "$default" > "$NODE_DEFAULT_FILE"
+    render_node_default "$NODE_MAJOR_VERSION" > "$NODE_DEFAULT_FILE"
   fi
   default="$(node_default_major)"
 
@@ -957,13 +767,6 @@ ensure_node() {
     echo "⚠ default Node is ${default}, pin is ${NODE_MAJOR_VERSION} — move it with: bash update-ubuntu.sh --pins"
   fi
 
-  # fnm and every Node it installed: unused once mise provides Node, since the
-  # generated rc no longer loads it. Globals live in NPM_GLOBAL_PREFIX, not here.
-  if [[ -d "$FNM_DIR" ]] && (cd "$HOME" && mise which node >/dev/null 2>&1); then
-    echo "→ Removing fnm ($FNM_DIR) — mise provides Node now"
-    rm -rf "$FNM_DIR" "${XDG_STATE_HOME:-$HOME/.local/state}/fnm_multishells"
-  fi
-
   # Read from ~/.npmrc: npm refuses `npm config get prefix` ("protected"), and
   # `npm prefix -g` output is masked as npm_global_installed explains.
   if grep -qxF "prefix=$NPM_GLOBAL_PREFIX" "$HOME/.npmrc" 2>/dev/null; then
@@ -974,10 +777,8 @@ ensure_node() {
     npm config set prefix "$NPM_GLOBAL_PREFIX"
   fi
 
-  migrate_legacy_node
-
-  # Checked in the prefix rather than on PATH: a copy left in an old root-owned
-  # prefix would otherwise count as installed here.
+  # Checked in the prefix rather than on PATH: a copy in another prefix would
+  # otherwise count as installed here.
   # The literal `npm install -g <package>` calls below are what audit-ubuntu.sh
   # greps out as the expected set of globals — keep them literal, not built from a
   # variable, or the audit reports every global as unexpected drift.
@@ -1030,19 +831,6 @@ ensure_node() {
 # has active. No Node dependency either — npm ships the same native binary, it
 # just wraps it in a package.
 ensure_claude_code() {
-  # Migrate machines set up before this switch: two installs on one PATH means the
-  # winner is whichever directory comes first, and only the native one can update
-  # itself. `hash -r` so the shell forgets the just-removed /usr/bin/claude.
-  # `npm ls -g` exits non-zero on unrelated grumbles (extraneous deps), and with
-  # pipefail that would swallow a match — so capture first, match second.
-  local npm_globals=""
-  ensure_command npm && npm_globals="$(npm ls -g --depth=0 --parseable 2>/dev/null || true)"
-  if [[ -n "$npm_globals" ]] && grep -q 'claude-code$' <<< "$npm_globals"; then
-    echo "→ Removing the npm-global Claude Code (superseded by the native install)"
-    npm uninstall -g @anthropic-ai/claude-code
-    hash -r 2>/dev/null || true
-  fi
-
   if ensure_command claude; then
     echo "✓ Claude Code already installed ($(claude --version 2>/dev/null | head -1)) — it self-updates"
     return
@@ -1102,34 +890,6 @@ ensure_t3_code() {
   fi
 }
 
-# On WSL, T3 Code is the Windows desktop app's job (INSTALL_T3_CODE=auto → off):
-# it runs its own server runtime in the distro once the distro is selected under
-# Settings → Sharing & access. A CLI install left by an earlier setup — its
-# ~/.local/bin/t3 launcher, or the t3code.service user unit `t3 up` installs —
-# would hold the same ~/.t3, so it is removed, asking first
-# (MIGRATE_WSL_T3_CODE: ask | yes | no). `t3 uninstall` keeps ~/.t3/userdata,
-# so the app picks up the projects and threads.
-migrate_wsl_t3_cli() {
-  local launcher="$HOME/.local/bin/t3" unit=false
-  systemctl --user cat t3code.service >/dev/null 2>&1 && unit=true
-  if [[ ! -e "$launcher" && "$unit" == false ]]; then
-    echo "✓ No T3 Code CLI install in WSL — the Windows desktop app runs its own server here"
-    return 0
-  fi
-  echo "⚠ T3 Code CLI install found in WSL — on WSL the Windows desktop app manages T3's server instead"
-  if confirm_migrate "Run 't3 uninstall' (keeps your threads in ~/.t3/userdata)?" MIGRATE_WSL_T3_CODE; then
-    echo "→ Removing the T3 Code CLI from WSL"
-    if [[ -x "$launcher" ]]; then
-      "$launcher" uninstall --yes
-    else
-      # The launcher is gone but the unit is not: stop and remove the unit itself.
-      systemctl --user disable --now t3code.service || true
-      rm -f "$HOME/.config/systemd/user/t3code.service"
-      systemctl --user daemon-reload || true
-    fi
-  fi
-}
-
 
 ensure_bat() {
   ensure_pkg bat
@@ -1145,8 +905,14 @@ ensure_bat() {
   fi
 }
 
-# delta comes from mise (ensure_mise_tools); this wires it into git as the diff pager.
+# delta comes from mise (ensure_mise_tools, which runs first and puts mise's shims on
+# PATH); this wires it into git as the diff pager — only once it is there, since a
+# core.pager that does not exist breaks every git log and diff.
 configure_delta() {
+  if ! ensure_command delta; then
+    echo "⚠ delta is not installed (it comes from mise) — git keeps its default pager"
+    return
+  fi
   ensure_git_config "core.pager" "delta"
   ensure_git_config "interactive.diffFilter" "delta --color-only"
   ensure_git_config "delta.navigate" "true"
@@ -1222,21 +988,6 @@ ensure_omz() {
     else
       echo "→ Cloning omz plugin: $name"
       git clone --depth=1 --quiet "$url" "$dest"
-    fi
-  done
-}
-
-# Fallback for the zsh-users plugins: the apt packages, for when oh-my-zsh has no
-# clone of one. ~/.config/devbox/zshrc sources an apt copy only if omz is not
-# already loading that plugin, so each loads exactly once.
-ensure_zsh_plugins() {
-  is_pkg_installed zsh || { echo "✓ zsh not installed, skipping plugins"; return; }
-  local name
-  for name in zsh-autosuggestions zsh-syntax-highlighting; do
-    if [[ -d "$HOME/.oh-my-zsh/custom/plugins/$name" ]]; then
-      echo "✓ $name comes from oh-my-zsh"
-    else
-      ensure_pkg "$name"
     fi
   done
 }
@@ -1363,17 +1114,6 @@ fi
 OMZ
   fi
 
-  if [[ "$INSTALL_ZSH_PLUGINS" == "true" ]]; then
-    cat <<'ZAPT'
-
-# zsh-autosuggestions from apt, only when oh-my-zsh is not already loading it.
-if (( ! ${plugins[(Ie)zsh-autosuggestions]:-0} )) \
-   && [[ -f /usr/share/zsh-autosuggestions/zsh-autosuggestions.zsh ]]; then
-  source /usr/share/zsh-autosuggestions/zsh-autosuggestions.zsh
-fi
-ZAPT
-  fi
-
   if [[ "$INSTALL_OMZ" == "true" ]]; then
     cat <<'ZTAB'
 
@@ -1418,13 +1158,12 @@ ZHIST
     cat <<'ZKEYS'
 
 # Suggestion keys. Mirrors PSReadLine on Windows: → accepts the whole suggestion,
-# Ctrl+→ one word, Ctrl+R lists the history. Tab is left to completion: fzf's
-# ** completion takes it and hands everything else to fzf-tab. Bound only when the
-# widget exists: binding the Right arrow to a missing widget would break plain
-# cursor movement.
+# Ctrl+→ one word, Ctrl+R lists the history. The Right arrow needs no binding:
+# zsh-autosuggestions already treats forward-char (whatever sequence the terminal
+# sends for →) as accept. Tab is left to completion: fzf's ** completion takes it
+# and hands everything else to fzf-tab. Bound only when the widget exists.
 if (( ${+widgets[autosuggest-accept]} )); then
-  bindkey '^[[C' autosuggest-accept   # Right arrow: accept the whole suggestion
-  bindkey '^ '   autosuggest-accept   # Ctrl+Space: accept (Right arrow is taken mid-line)
+  bindkey '^ ' autosuggest-accept     # Ctrl+Space: accept the whole suggestion
 fi
 bindkey '^[[1;5C' forward-word        # Ctrl+Right: accept one word of it
 # Ctrl+R history picker when atuin is absent — the closest thing to PSReadLine's ListView.
@@ -1462,7 +1201,6 @@ ZATUIN
   render_devbox_editor
   render_devbox_op
   render_devbox_browser
-  render_devbox_ssh_agent
 
   cat <<'ZCWD'
 
@@ -1478,18 +1216,6 @@ autoload -Uz add-zsh-hook
 ZCWD
 
   render_devbox_prompt_tools zsh
-
-  if [[ "$INSTALL_ZSH_PLUGINS" == "true" ]]; then
-    cat <<'ZSYH'
-
-# zsh-syntax-highlighting from apt when oh-my-zsh is not loading it — LAST: it only
-# highlights for widgets that exist by the time it loads.
-if (( ! ${plugins[(Ie)zsh-syntax-highlighting]:-0} )) \
-   && [[ -f /usr/share/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh ]]; then
-  source /usr/share/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh
-fi
-ZSYH
-  fi
 }
 
 render_devbox_bash_body() {
@@ -1516,7 +1242,6 @@ BHIST
   render_devbox_editor
   render_devbox_op
   render_devbox_browser
-  render_devbox_ssh_agent
 
   cat <<'BCWD'
 
@@ -1629,20 +1354,6 @@ OPEXE
 # tried first by all of them, and gh too. It points at a launcher script rather
 # than at msedge.exe: xdg-open and gh split $BROWSER on spaces, and the path has
 # them. Checked at shell start like the op alias, so native Ubuntu is unaffected.
-# SSH_AUTH_SOCK → devbox's ssh-agent service (ensure_ssh_agent), unless the session
-# already has an agent: a desktop's, or one forwarded in. Checked at shell start
-# like the rest, so the render stays a pure function of PARAMETERS.
-render_devbox_ssh_agent() {
-  [[ "$ENSURE_SSH_AGENT" == "true" ]] || return 0
-  cat <<AGENT
-
-# ssh-agent that git signs commits through (ADR 0008): the session's own agent wins.
-if [ -z "\${SSH_AUTH_SOCK:-}" ] && [ -S "\${XDG_RUNTIME_DIR:-/run/user/\$(id -u)}/$SSH_AGENT_SOCKET_NAME" ]; then
-  export SSH_AUTH_SOCK="\${XDG_RUNTIME_DIR:-/run/user/\$(id -u)}/$SSH_AGENT_SOCKET_NAME"
-fi
-AGENT
-}
-
 render_devbox_browser() {
   [[ "$BROWSER_USE_WINDOWS_EDGE" == "true" ]] || return 0
   cat <<'EDGE'
@@ -1981,39 +1692,6 @@ ensure_dotnet() {
     activate_dotnet
     echo "✓ .NET SDK installed ($(dotnet --version 2>/dev/null))"
   fi
-  migrate_apt_dotnet
-}
-
-# Machines set up before this used apt's dotnet-sdk-* (Ubuntu's feed, or
-# Microsoft's packages.microsoft.com one). Once DOTNET_INSTALL_DIR is ahead on
-# PATH it only shadows — but it is still what /usr/bin/dotnet and any shell that
-# skipped the rc file run. Every SDK major it holds is reinstalled here first, so
-# nothing that built before stops building, then the packages are purged. Asks
-# first (MIGRATE_APT_DOTNET: ask | yes | no); audit-ubuntu.sh reports what is left.
-# Microsoft's apt feed, if one was added, stays: other Microsoft packages use it.
-migrate_apt_dotnet() {
-  local pkgs channels ch n
-  mapfile -t pkgs < <(dpkg-query -W -f='${db:Status-Status} ${Package}\n' 2>/dev/null \
-    | awk '$1 == "installed" && $2 ~ /^(dotnet-|aspnetcore-|netstandard-targeting-pack)/ {print $2}')
-  [[ ${#pkgs[@]} -gt 0 ]] || return 0
-
-  mapfile -t channels < <(/usr/bin/dotnet --list-sdks 2>/dev/null | awk '{print $1}' | cut -d. -f1,2 | sort -uV)
-  # grep -c prints 0 itself on no match; `|| true` only stops pipefail aborting.
-  n=$(apt-get -s purge "${pkgs[@]}" 2>/dev/null | grep -c '^Purg' || true)
-  echo "→ apt .NET still installed alongside $DOTNET_INSTALL_DIR: SDK ${channels[*]:-(none)} — ${n} package(s)"
-  if confirm_migrate "Reinstall ${channels[*]:-the SDKs} in $DOTNET_INSTALL_DIR and purge the apt packages?" MIGRATE_APT_DOTNET; then
-    for ch in "${channels[@]}"; do
-      if "$DOTNET_INSTALL_DIR/dotnet" --list-sdks 2>/dev/null | grep -q "^${ch}\."; then
-        echo "✓ SDK ${ch} already in $DOTNET_INSTALL_DIR"
-      else
-        echo "→ Installing SDK ${ch} into $DOTNET_INSTALL_DIR"
-        dotnet_install --channel "$ch"
-      fi
-    done
-    sudo apt-get purge -y "${pkgs[@]}"
-    hash -r
-    echo "✓ apt .NET removed (leftover libraries: sudo apt-get autoremove) — open a new shell to pick up $DOTNET_INSTALL_DIR"
-  fi
 }
 
 # Aspire CLI. Installed from aspire.dev rather than as a `dotnet tool`: the payload
@@ -2161,79 +1839,18 @@ docker_check() {
     fi
   elif on_wsl; then
     echo "⚠ docker not found in WSL."
-    echo "  In Rancher Desktop: Preferences → WSL → Integrations → enable '$(. /etc/os-release && echo "$NAME")' (this distro)."
+    echo "  In Rancher Desktop: Preferences → WSL → Integrations → enable '${WSL_DISTRO_NAME:-$(. /etc/os-release && echo "$NAME")}' (this distro)."
   else
     echo "⚠ docker not found. Install Docker Engine (https://docs.docker.com/engine/install/ubuntu/) or Rancher Desktop for Linux."
   fi
 }
 
-# git's gpg.ssh.program on this machine, ~/.config/devbox/ssh-sign (ADR 0008).
-# git signs through `ssh-keygen -Y sign`, which finds the agent through
-# SSH_AUTH_SOCK alone. Programs that never read the generated rc — the T3 Code
-# server and its agents, which Windows starts in WSL, a cron job — have none, so
-# this finds devbox's agent socket itself. When the key is not loaded yet (after
-# every WSL start), it asks for the passphrase if there is a terminal, and
-# otherwise fails with a message that says what to do: an agent run by a tool has
-# no terminal, so it cannot sign until you `ssh-add` once.
-render_devbox_ssh_sign() {
-  local key="$SSH_KEY_PATH"
-  [[ "$key" == "$HOME/"* ]] && key="\$HOME/${key#"$HOME"/}"
-  cat <<SIGN
-#!/bin/sh
-# Generated by devbox (setup-ubuntu.sh) and rewritten on every run: edits here are lost.
-# git's gpg.ssh.program (set in ~/.config/devbox/gitconfig): ssh-keygen, with
-# devbox's ssh-agent found even when the caller never read the shell config.
-if [ -z "\${SSH_AUTH_SOCK:-}" ]; then
-  sock="\${XDG_RUNTIME_DIR:-/run/user/\$(id -u)}/$SSH_AGENT_SOCKET_NAME"
-  [ -S "\$sock" ] && SSH_AUTH_SOCK="\$sock" && export SSH_AUTH_SOCK
-fi
-if [ "\$1" = "-Y" ] && [ "\$2" = "sign" ]; then
-  pub="" prev=""
-  for arg; do [ "\$prev" = "-f" ] && pub="\$arg"; prev="\$arg"; done
-  if [ -f "\$pub" ] && ! ssh-add -L 2>/dev/null | grep -qF "\$(awk '{print \$2}' "\$pub")"; then
-    key="$key"
-    if [ -f "\$key" ] && (: </dev/tty) 2>/dev/null; then
-      echo "devbox: loading your signing key into the agent (once per WSL start)" >&2
-      ssh-add "\$key" </dev/tty >&2
-    else
-      echo "devbox: your signing key is not loaded in the agent — run ssh-add in a WSL terminal (once per WSL start), then retry" >&2
-    fi
-  fi
-fi
-exec ssh-keygen "\$@"
-SIGN
-}
-
-# The git config only this machine should see, pulled in through include.path.
-# Not in ~/.gitconfig itself: VS Code copies that file into dev containers, where
-# the wrapper does not exist — and git skips an include file that is missing, so
-# a container signs with plain ssh-keygen through the agent VS Code forwards.
-render_devbox_gitconfig() {
-  cat <<GITCONFIG
-# Generated by devbox (setup-ubuntu.sh) and rewritten on every run: edits here are lost.
-# Included from ~/.gitconfig; settings for this machine only (see setup-ubuntu.sh).
-[gpg "ssh"]
-	program = $DEVBOX_RC_DIR/ssh-sign
-GITCONFIG
-}
-
-# Write a generated file when it differs; $3 is its mode.
-write_generated() {
-  local file="$1" body="$2" mode="$3"
-  if [[ -f "$file" ]] && cmp -s "$body" "$file" && [[ "$(stat -c %a "$file")" == "$mode" ]]; then
-    echo "✓ ${file/#$HOME/\~} already current"
-  else
-    echo "→ Writing ${file/#$HOME/\~}"
-    mkdir -p "$(dirname "$file")"
-    install -m "$mode" "$body" "$file"
-  fi
-}
-
 ensure_git_signing() {
-  # SSH-sign commits/tags through the agent. GitHub verifies them once the public key
-  # is added there as a *Signing key*. user.signingkey holds the key itself (key::),
-  # not a path: git then signs with whichever agent holds it — this one, or the one
-  # VS Code forwards into a dev container, where ~/.ssh does not exist (ADR 0008).
+  # SSH-sign commits/tags through whatever agent the session has (ssh-agent, the
+  # 1Password SSH agent, the one VS Code forwards into a dev container). GitHub
+  # verifies them once the public key is added there as a *Signing key*.
+  # user.signingkey holds the key itself (key::), not a path, so git signs with
+  # whichever agent holds it — also where ~/.ssh does not exist.
   [[ -f "${SSH_KEY_PATH}.pub" ]] || { echo "⚠ No SSH key at ${SSH_KEY_PATH}.pub; skipping commit signing."; return; }
   ensure_git_config "gpg.format" "ssh"
   ensure_git_config "user.signingkey" "key::$(awk '{print $1" "$2}' "${SSH_KEY_PATH}.pub")"
@@ -2250,19 +1867,6 @@ ensure_git_signing() {
     printf '%s\n' "$line" >> "$signers"
   fi
   ensure_git_config "gpg.ssh.allowedSignersFile" "$signers"
-
-  local body include="$DEVBOX_RC_DIR/gitconfig"
-  body="$(mktemp)"
-  render_devbox_ssh_sign > "$body"; write_generated "$DEVBOX_RC_DIR/ssh-sign" "$body" 755
-  render_devbox_gitconfig > "$body"; write_generated "$include" "$body" 644
-  rm -f "$body"
-  # include.path can hold several values (yours too), so it is added, never set.
-  if [[ $'\n'"$(git config --global --get-all include.path 2>/dev/null)"$'\n' == *$'\n'"$include"$'\n'* ]]; then
-    echo "✓ ~/.gitconfig includes ${include/#$HOME/\~}"
-  else
-    echo "→ Including ${include/#$HOME/\~} from ~/.gitconfig"
-    git config --global --add include.path "$include"
-  fi
   ensure_git_config "commit.gpgsign" "true"
   ensure_git_config "tag.gpgsign" "true"
 }
@@ -2291,17 +1895,6 @@ if [[ "${1:-}" == "--render-browser" ]]; then
   exit
 fi
 
-# `--render-ssh-sign` / `--render-gitconfig` print ~/.config/devbox/ssh-sign and
-# ~/.config/devbox/gitconfig, the same way, for the audit.
-if [[ "${1:-}" == "--render-ssh-sign" ]]; then
-  render_devbox_ssh_sign
-  exit
-fi
-if [[ "${1:-}" == "--render-gitconfig" ]]; then
-  render_devbox_gitconfig
-  exit
-fi
-
 # `--find-gcm` prints the Windows Git Credential Manager path (or nothing) and
 # exits, so audit-ubuntu.sh checks the same location setup wires in.
 if [[ "${1:-}" == "--find-gcm" ]]; then
@@ -2314,6 +1907,12 @@ detect_devbox_env
 # than keep a second copy of the detection.
 if [[ "${1:-}" == "--detect-env" ]]; then
   echo "$DEVBOX_ENV"
+  exit
+fi
+# `--expected-clis` prints the commands setup provides outside mise on this machine
+# (expected_clis), for audit-ubuntu.sh. Changes nothing and needs no sudo.
+if [[ "${1:-}" == "--expected-clis" ]]; then
+  expected_clis
   exit
 fi
 if on_wsl; then echo "Environment: WSL"; else echo "Environment: native Ubuntu (DEVBOX_ENV=wsl to override)"; fi
@@ -2353,11 +1952,10 @@ TOTAL_STEPS=7  # apt update, base packages, zsh, fd shim, code dir, shell config
 [[ "$INSTALL_DELTA"       == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
 [[ "$INSTALL_ATUIN"       == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
 [[ "$INSTALL_OMZ"         == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
-[[ "$INSTALL_ZSH_PLUGINS" == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
 [[ "$INSTALL_NODE"       == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
 [[ "$INSTALL_CLAUDE_CODE" == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
 [[ "$INSTALL_OPENCODE"    == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
-{ [[ "$INSTALL_T3_CODE" == "true" ]] || on_wsl; } && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
+[[ "$INSTALL_T3_CODE"    == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
 [[ "$INSTALL_DOTNET"     == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
 [[ "$INSTALL_ASPIRE"     == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
 [[ "$INSTALL_AZD"        == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
@@ -2483,11 +2081,6 @@ if [[ "$INSTALL_OMZ" == "true" ]]; then
   ensure_omz
 fi
 
-if [[ "$INSTALL_ZSH_PLUGINS" == "true" ]]; then
-  log "Installing zsh plugins"
-  ensure_zsh_plugins
-fi
-
 if [[ "$INSTALL_NODE" == "true" ]]; then
   log "Installing Node.js (mise) and npm-global CLIs"
   ensure_node
@@ -2506,9 +2099,6 @@ fi
 if [[ "$INSTALL_T3_CODE" == "true" ]]; then
   log "Installing T3 Code"
   ensure_t3_code
-elif on_wsl; then
-  log "Checking T3 Code (the Windows desktop app runs it on WSL)"
-  migrate_wsl_t3_cli
 fi
 
 if [[ "$INSTALL_DOTNET" == "true" ]]; then
@@ -2546,11 +2136,8 @@ log "Checking shell config (~/.config/devbox) and its loader in the rc files"
 ensure_devbox_shell_config
 
 if [[ "$ENSURE_SSH_KEY" == "true" ]]; then
-  log "Ensuring SSH signing key and agent"
+  log "Ensuring the SSH signing key"
   ensure_ssh_key
-  if [[ "$ENSURE_SSH_AGENT" == "true" ]]; then
-    ensure_ssh_agent
-  fi
   if [[ "$SET_GIT_DEFAULTS" == "true" && "$GIT_SIGN_COMMITS" == "true" ]]; then
     ensure_git_signing
   fi
@@ -2558,17 +2145,25 @@ fi
 
 log "Done."
 echo "Next steps:"
+step=0
+next_step() { step=$(( step + 1 )); echo " $step. $1"; shift; local l; for l; do echo "    $l"; done; }
 if [[ -f "${SSH_KEY_PATH}.pub" && "$SET_GIT_DEFAULTS" == "true" && "$GIT_SIGN_COMMITS" == "true" ]]; then
-  echo " 1. Add your SSH public key to GitHub as a *Signing key* (New SSH key → Key type:"
-  echo "    Signing Key) → https://github.com/settings/keys — git itself logs in over HTTPS."
-  echo "    $(cat "${SSH_KEY_PATH}.pub")"
-  echo "    Commits are signed through the agent: load the key once per sign-in with: ssh-add"
+  next_step "Add your SSH public key to GitHub as a *Signing key* (New SSH key → Key type:" \
+    "Signing Key) → https://github.com/settings/keys — git itself logs in over HTTPS." \
+    "$(cat "${SSH_KEY_PATH}.pub")" \
+    "Git signs through the session's agent, so load the key there first:" \
+    "eval \"\$(ssh-agent -s)\"; ssh-add   (or use the 1Password SSH agent)"
 elif [[ "$GIT_SIGN_COMMITS" == "true" ]]; then
-  echo " 1. To sign commits, rerun this in a terminal: it creates an SSH key with a passphrase"
+  next_step "To sign commits, rerun this in a terminal: it creates an SSH key with a passphrase"
 else
-  echo " 1. Commits are not signed (ADR 0008). To sign them: GIT_SIGN_COMMITS=true bash setup-ubuntu.sh"
+  next_step "Commits are not signed. To sign them: GIT_SIGN_COMMITS=true bash setup-ubuntu.sh"
 fi
-echo " 2. Authenticate GitHub CLI: gh auth login"
-echo " 3. Clone repos into: $CODE_DIR"
-echo " 4. Open a repo: cd <repo> && code ."
-echo " 5. Select 'Reopen in Container' in VS Code when a .devcontainer/ exists"
+next_step "Authenticate GitHub CLI: gh auth login"
+if on_wsl; then
+  next_step "Clone repos into: $CODE_DIR (HTTPS remotes sign in through Git for Windows' GCM)"
+  next_step "Open a repo: cd <repo> && code ."
+  next_step "Select 'Reopen in Container' in VS Code when a .devcontainer/ exists (Rancher Desktop runs docker)"
+else
+  next_step "Clone repos into: $CODE_DIR — for GitHub over HTTPS: gh auth setup-git (no other credential helper is set)"
+  next_step "Docker and an editor are yours to choose: setup installs neither on native Ubuntu"
+fi

@@ -23,20 +23,19 @@
   `git-credential-manager.exe`. `useHttpPath=true` is scoped to `dev.azure.com`; set
   globally it makes GCM store a GitHub credential per repository. Native Ubuntu sets
   nothing; `gh auth login` covers GitHub. Existing `git@` remotes keep working.
-- **Signing is off by default** (`GIT_SIGN_COMMITS=false`). `ENSURE_SSH_KEY` and
-  `ENSURE_SSH_AGENT` follow it.
-- **With `GIT_SIGN_COMMITS=true`**, `setup-ubuntu.sh` sets up signing through an agent:
-  - a key with a passphrase, created only in a terminal; an old key without one is
-    offered `ssh-keygen -p` (`ADD_SSH_KEY_PASSPHRASE`);
-  - `devbox-ssh-agent.service`, a systemd user agent the rc points `SSH_AUTH_SOCK` at,
-    unless the session already has an agent;
-  - `user.signingkey = key::<public key>`, so a dev container signs through VS Code's
-    forwarded agent;
-  - `gpg.ssh.program` = the generated `~/.config/devbox/ssh-sign`, which finds the agent
-    for callers that never read the rc, set through an include file so dev containers
-    skip it.
+- **Signing is off by default** (`GIT_SIGN_COMMITS=false`), and `ENSURE_SSH_KEY`
+  follows it: the SSH key exists only to sign.
+- **With `GIT_SIGN_COMMITS=true`**, `setup-ubuntu.sh` does the minimum git needs:
+  - an ed25519 key with a passphrase, created only in a terminal;
+  - `gpg.format ssh`, `user.signingkey = key::<public key>`, `commit.gpgsign` and
+    `tag.gpgsign`, plus an `allowed_signers` file so your own signatures verify.
+
+  Git signs through whatever agent the session has: `eval "$(ssh-agent -s)"; ssh-add`,
+  the desktop session's agent on native Ubuntu, or the 1Password SSH agent. The `key::`
+  form lets a dev container sign through VS Code's forwarded agent.
 - **Existing machines are left alone.** Setup never unsets `commit.gpgsign` or deletes a
-  key; the audit reports signing still on as info.
+  key, nor the `devbox-ssh-agent.service` unit, `ssh-sign` wrapper and gitconfig include
+  an earlier setup wrote. The audit reports signing still on as info.
 - **Windows doesn't sign.** Setup sets no `core.sshCommand` or `gpg.ssh.program`.
   Commits are made in WSL ([ADR 0009](0009-windows-host.md)).
 
@@ -45,6 +44,10 @@
 - **Signing on by default:** a passphrase prompt per restart and blocked unattended
   commits, for a benefit most repos here don't use. **Without a passphrase:** anyone who
   reads the key file signs as you.
+- **A devbox-managed agent** (a systemd user unit, `SSH_AUTH_SOCK` in the rc, a signing
+  wrapper that finds it for tools that never read the rc, and a passphrase migration):
+  built and used until 2026-12. About 200 lines for an opt-in feature; the session's
+  agent does the job.
 - **Sign in WSL through the Windows OpenSSH agent over a relay:** one `ssh-add` would
   outlast a WSL restart, but it adds a third-party relay for an opt-in feature.
 - **The 1Password SSH agent:** convenient where the app runs, but vendor-bound and
@@ -55,6 +58,7 @@
 
 - WSL depends on Git for Windows being installed, which `setup-windows.ps1` does.
 - A repo whose branch protection requires signed commits rejects pushes until the user
-  sets `GIT_SIGN_COMMITS=true` and reruns setup. After each WSL restart, the first
-  signed commit asks for the passphrase.
+  sets `GIT_SIGN_COMMITS=true` and reruns setup.
+- With signing on, a commit fails until the key is in an agent, and tools that commit
+  without a terminal (T3 Code's agents) can't load it. Load it once per session.
 - Signing inside a dev container through the forwarded agent is not yet verified.

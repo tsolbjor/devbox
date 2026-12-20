@@ -31,15 +31,13 @@ are in ADRs 0008 and 0009.
 
 - [ ] **B8. Unchecked native exit codes.** Add one `Invoke-Native` helper that throws on
   a non-zero `$LASTEXITCODE`, and use it at: `wsl --update` (update); `starship preset`,
-  `azd config set`, `code --install-extension`, the Claude installer, `fnm default`,
-  `npm config set prefix`, `git config`, the stale-Claude winget uninstall (setup). The
+  `azd config set`, `code --install-extension`, the Claude installer, `git config`, the
+  stale-Claude winget uninstall (setup). The
   leftover 5.1 `2>$null` / EAP workarounds (B10) can go as these sites are touched.
 - [ ] **B11 + F6. Dev Drive checks.** Bootstrap skips creation when `D:\` exists and
   only mounts an existing VHDX, without checking partition, filesystem or letter. Setup's
   cache move only checks `Test-Path D:\`. Check all three after attaching, and warn in
   setup and audit when `D:` isn't ReFS (a warning: NTFS is the documented fallback).
-- [ ] **F8. Claude Code on Windows** accepts an npm-prefix `claude` as installed. Migrate
-  it like `ensure_claude_code` does on Ubuntu.
 - [ ] **W3. `core.autocrlf=true` on Windows.** Client repos without `.gitattributes` get
   CRLF in shell scripts built into containers from `D:\code`. Make `input` the default.
 - [ ] **W4. Policy-managed machines.** `Install-WindowsUpdate -AcceptAll` and
@@ -58,9 +56,7 @@ are in ADRs 0008 and 0009.
 
 - [ ] The window-pause check may fire in a normal terminal (unverified), and setup ends
   without `exit 0`, so a stale `$LASTEXITCODE` can leak into the wrapper.
-- [ ] User PATH entries are stored expanded as `REG_SZ` (npm prefix, OpenCode),
-  flattening `%VAR%` entries.
-- [ ] The PATH refresh is copy-pasted eight times in setup; make it one helper.
+- [ ] The PATH refresh is copy-pasted several times in setup; make it one helper.
 - [ ] The `irm | iex` bootstrap runs from mutable `main` as admin. Pin a release tag
   (verifiable with `gh release verify`). The Nerd Font zip and `install.ps1` aren't
   hash-checked.
@@ -95,8 +91,19 @@ or removes a path.
   `dotnet package list --outdated` (.NET 10) covers most of `dotnet-outdated`. Keep
   `linux-dev-certs` global.
 - [ ] **T6. `age`,** if sops is meant for age keys and not only Key Vault.
-- [ ] **T7. Trims:** 7-Zip (Windows 11 extracts 7z and rar), and glow, eza or yazi if
-  unused.
+- [ ] **T7. Trims:** 7-Zip (Windows 11 extracts 7z and rar); on Ubuntu glow, eza or yazi
+  if unused, and atuin (about 100 lines, overlaps fzf's Ctrl+R) if its history search
+  isn't used weekly; bat is installed but wired into nothing.
+- [ ] **Native Ubuntu** sets up no HTTPS credential helper, Docker or VS Code. That is
+  out of scope and documented; GCM for Linux could fill the first if someone works on
+  Azure DevOps from a native machine.
+- [ ] **Small cuts found in the 2026-12-20 script review, not yet done:** one
+  `ensure_local_bin_shim` helper for the five `~/.local/bin` shims; reuse
+  `write_generated` in the four places that write files by hand; fd/bat/fzf from mise
+  (drops the fd/bat shims and fzf's fallback); the audit loading setup's
+  `Get-StaleWslTerminalProfiles` / `Get-T3CliService` from its AST instead of copies;
+  `Test-WingetUpgradePending` may miss a long id that winget truncates (unverified);
+  `Update-Module PSReadLine, PSFzf` instead of the off-by-default `UpdatePSModules`.
 
 ### Watch
 
@@ -129,3 +136,5 @@ The main items done since 2026-11-08, with their commits in git history:
 | W7 | Devcontainer and docs on Ubuntu 24.04 |
 | W8 | CLAUDE.md trimmed to conventions and pointers |
 | — | `wsl --install --no-launch`; dead `Ensure-FontPackageRegistered` removed |
+| F8 | Moot: no host Node, so no npm-prefix `claude` on Windows |
+| Review 2026-12-20 | Script round: no host Node, no Windows OpenCode, ssh-agent or yazi/glow/micro on Windows; Ubuntu one-time migrations retired; signing reduced to git config plus the session's agent; Linux `op` native-only; apt zsh-plugin fallback gone; `--expected-clis` for the audit. Bugs: Linux az skipped on WSL, reboot exit after a distro install, Rancher merge under StrictMode, Dev Drive task repair, rdctl lookup and cwd in cleanup, flag-blind audit checks, Right-arrow binding, `.wslconfig` memory rounding, `wsl.conf` options |

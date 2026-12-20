@@ -22,9 +22,17 @@
 - **What the host has:** Windows Terminal ([ADR 0010](0010-windows-terminal.md)), pwsh
   7 and Starship; GUI apps (VS Code, Rancher Desktop, PowerToys, 1Password, the T3 Code
   app); the Azure and Kubernetes CLIs used against clients (`CloudCLIs`; kubectl and helm
-  come with Rancher Desktop); the agent CLIs; and `CliTools`, so pwsh feels like the WSL
-  shell.
-- **No language toolchains by default.** `InstallNode`, `InstallAspire` and
+  come with Rancher Desktop); Claude Code, Codex and the T3 app; and a short `CliTools`
+  list (ripgrep, bat, fd, jq, yq, sops, `op`, delta, lazygit, gh), so pwsh feels like the
+  WSL shell. `Editor` is VS Code (`code --wait`).
+- **No host Node.** Setup installs no Node, fnm or npm globals, and update refreshes
+  none. Someone who wants Node on the host installs it themselves; the audit lists the
+  winget package as an extra. Aspire and Functions Core Tools stay behind their
+  off-by-default flags, as one-line winget installs.
+- **No SSH agent service.** Git logs in over HTTPS and Windows doesn't sign
+  ([ADR 0008](0008-git-https-auth-and-opt-in-signing.md)), so setup doesn't enable
+  the OpenSSH agent. It doesn't disable one either.
+- **No language toolchains by default.** `InstallAspire` and
   `InstallAzureFunctionsCoreTools` are `$false`. Turning one off never uninstalls it; the
   audit lists an existing install as "switched off", with the uninstall command.
 - **winget for everything,** except the vendor installers in [ADR 0007](0007-agent-tools-from-vendor-installers.md)
@@ -41,6 +49,10 @@
 
 ## Alternatives considered
 
+- **Host Node behind a flag:** about 380 lines of setup, update and audit (fnm, the
+  nvm-windows and MSI migrations, npm globals) for a flag that was off by default.
+- **yazi, glow and micro on the host:** yazi needed its own glue; none is used weekly on
+  a host where no code lives. They stay in WSL.
 - **A full dev environment on the host (add the .NET SDK):** doubles every toolchain and
   pin, for builds that run in WSL.
 - **mise for the Windows CLIs:** a second install model next to winget, which still

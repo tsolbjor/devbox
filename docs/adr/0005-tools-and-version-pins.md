@@ -33,17 +33,14 @@
     checksums and attestations where the registry declares them.
   - mise itself comes from its apt repo, at least `MISE_MIN_VERSION` (lockfile
     revision 4 needs v2026.11.1). The generated rc puts mise's shims first on PATH.
-  - Copies earlier setups installed (`LEGACY_RELEASE_BINS`, the apt packages and sources
-    in `LEGACY_APT_TOOLS`, fnm) are removed once mise provides the tool.
   - `update-ubuntu.sh` runs one `mise upgrade`.
 - **Node:** mise reads `.nvmrc` / `.node-version` (`idiomatic_version_file_enable_tools`).
   npm globals go to one prefix shared by every Node version, `NPM_GLOBAL_PREFIX`
   (`~/.local`). `ensure_node` installs `ncu`, `corepack` (Node 25+ no longer bundles
-  it) and Codex there. Older installs (apt `nodejs`, NodeSource, nvm, root-owned
-  globals) move only after asking: `MIGRATE_LEGACY_NODE=ask|yes|no`.
+  it) and Codex there.
 - **.NET:** `ensure_dotnet` runs Microsoft's `dotnet-install.sh --channel
   $DOTNET_SDK_VERSION` into `~/.dotnet`. The rc sets `DOTNET_ROOT` and puts it ahead of
-  `/usr/bin/dotnet`. An apt install is moved after asking (`MIGRATE_APT_DOTNET`).
+  `/usr/bin/dotnet`.
   Global tools are shimmed into `~/.local/bin`. `update_dotnet` moves each installed
   major to its newest band and patch.
 - **Pins:**
@@ -75,6 +72,11 @@
 
 ## Consequences
 
+- The migrations off apt `nodejs`/NodeSource/nvm, fnm, apt .NET and the older release
+  and apt copies of the mise tools ran until 2026-12 and are now retired
+  ([ADR 0002](0002-idempotent-scripts-and-parsed-audits.md)). A machine still on one of
+  those needs it removed by hand; the audit's checks for several `node` or `dotnet`
+  binaries on PATH and for shadowed mise tools still catch the symptom.
 - mise is a hard dependency: a broken release breaks every tool at once. The minimum
   version and the weekly CI run hold that risk.
 - Bumping `KUBECTL_VERSION` reaches every machine on its next setup run. Node's default

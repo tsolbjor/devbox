@@ -6,16 +6,16 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 Idempotent setup scripts for a Windows + WSL2 development environment; the Ubuntu scripts also run on native Ubuntu. There are no build steps — the scripts *are* the product. Why things are built the way they are lives in `docs/adr/` (12 records, kept current); read the matching one before changing a design.
 
-CI (`.github/workflows/ci.yml`, also weekly, because almost everything floats on `latest`): shellcheck and PSScriptAnalyzer (`.github/PSScriptAnalyzerSettings.psd1`); under Windows PowerShell 5.1, that `bootstrap-windows.ps1` loads and every other `.ps1` refuses to run; `setup-ubuntu.sh` twice in a blank `ubuntu:24.04` container per `DEVBOX_ENV` (`native`, and `wsl` forced) — the rerun must print no `→` — then the audit, `update-ubuntu.sh` (no failed step) and the audit again (no drift); `.github/ci/check-pins.sh` (pins vs endoflife.date; the Windows Node pin mirrors the Ubuntu one); `.github/ci/rc-migration-test.sh` (`fixtures/legacy.*` → `fixtures/expected.*`). Reproduce the container job with the `docker run` line in `.github/ci/ubuntu-idempotency.sh`.
+CI (`.github/workflows/ci.yml`, also weekly, because almost everything floats on `latest`): shellcheck and PSScriptAnalyzer (`.github/PSScriptAnalyzerSettings.psd1`); under Windows PowerShell 5.1, that `bootstrap-windows.ps1` loads and every other `.ps1` refuses to run; `setup-ubuntu.sh` twice in a blank `ubuntu:24.04` container per `DEVBOX_ENV` (`native`, and `wsl` forced) — the rerun must print no `→` — then the audit, `update-ubuntu.sh` (no failed step) and the audit again (no drift); `.github/ci/check-pins.sh` (pins vs endoflife.date); `.github/ci/rc-migration-test.sh` (`fixtures/legacy.*` → `fixtures/expected.*`). Reproduce the container job with the `docker run` line in `.github/ci/ubuntu-idempotency.sh`.
 
 ## Scripts
 
 | File | Run as | Purpose |
 |------|--------|---------|
 | `bootstrap-windows.ps1` | Admin, Windows PowerShell 5.1, `irm \| iex` | Blank PC: winget check, Git, Dev Drive VHDX at `D:` + boot re-attach task, Windows `sudo`, clone to `D:\code\devbox`, pwsh 7. Nothing else (ADR 0009, 0012) |
-| `setup-windows.ps1` | Admin (pwsh 7) | Apps and CLIs from winget (`$Config` lists), Claude Code and OpenCode from vendor channels (ADR 0007), T3 Code app, mise for `[env]` (ADR 0006), Nerd Font, Windows Terminal key merge (ADR 0010), Starship + profile blocks, `.wslconfig` merge (ADR 0012), Rancher Desktop (ADR 0011), Dev Drive cache move, Git config/identity. Host toolchains (Node/fnm, Aspire, Functions) only behind off-by-default flags (ADR 0009) |
+| `setup-windows.ps1` | Admin (pwsh 7) | Apps and CLIs from winget (`$Config` lists), Claude Code from its own installer (ADR 0007), T3 Code app, mise for `[env]` (ADR 0006), Nerd Font from its zip, Windows Terminal key merge (ADR 0010), Starship + profile blocks, `.wslconfig` merge (ADR 0012), Rancher Desktop (ADR 0011), Dev Drive cache move, Git config/identity, long paths, sudo, Defender exclusion. No host Node; Aspire and Functions only behind off-by-default flags (ADR 0009) |
 | `setup-ubuntu.sh` | Normal user | Detects WSL vs native first (ADR 0003). apt base, CLI tools + Node via mise, .NET via `dotnet-install.sh` (ADR 0005), Claude Code/OpenCode/T3 (ADR 0007), Azure CLI, azd, aspire, 1Password, Git + GCM + opt-in signing (ADR 0008), `/etc/wsl.conf` merge, the generated shell config (ADR 0004), per-folder env (ADR 0006) |
-| `update-windows.ps1` | Admin (pwsh 7) | Refresh only: Windows/Defender/Store updates, `wsl --update`, `winget upgrade --all` (failures retried unelevated via `Invoke-Unelevated`), fnm Node patch + npm globals when present, OpenCode |
+| `update-windows.ps1` | Admin (pwsh 7) | Refresh only: Windows/Defender/Store updates, `wsl --update`, `winget upgrade --all` (failures retried unelevated via `Invoke-Unelevated`) |
 | `update-ubuntu.sh` | Normal user | Refresh only: apt, one `mise upgrade` (tools + Node patch), aspire, OpenCode, T3 (`t3 update`, native), azd, npm globals, pipx, .NET SDKs (newest band per major, prune replaced patches), .NET tools. `--skip-*` opts out; `--pins` moves the Node default, asking first |
 | `cleanup-windows.ps1` / `cleanup-ubuntu.sh` | Admin / normal user | Clear what tools rebuild, ask per item; flags for anything that loses state; `-Compact` shrinks the WSL VHDXs (ADR 0012) |
 | `audit-windows.ps1` / `audit-ubuntu.sh` | Normal user | Read-only drift report against what setup would produce, with fix/adopt hints and ignore lists. Exception: `audit-windows.ps1 -Triage` rewrites `$Config.Ignore` in the audit script itself (AST-located) |
@@ -24,9 +24,10 @@ CI (`.github/workflows/ci.yml`, also weekly, because almost everything floats on
 
 The audits derive "expected" by parsing setup (ADR 0002) — keep these shapes when editing setup:
 
-- `audit-windows.ps1` AST-extracts the `$Config` hashtable and regexes `-Id` / `npm install -g` calls out of `setup-windows.ps1`. A flag-gated winget id is expected only while its flag is on; an install with its flag off is reported as "switched off". Managed profile blocks are compared with the here-string inside the setup function.
-- `audit-ubuntu.sh` parses the `APT_PACKAGES` array and `ensure_pkg` / `ensure_command` / `ensure_dotnet_tool <package> <command>` calls (one literal line each), reads the environment via `setup-ubuntu.sh --detect-env`, and diffs `--render-rc zsh|bash`, `--render-mise` and `--render-browser` against the files on disk (setup also has `--render-gitconfig` and `--render-ssh-sign`). It reads the three pins out of setup.
+- `audit-windows.ps1` AST-extracts the `$Config` hashtable and regexes `-Id` calls out of `setup-windows.ps1`; under StrictMode it must only read keys setup still has. A flag-gated winget id is expected only while its flag is on; an install with its flag off is reported as "switched off". Managed profile blocks are compared with the here-string inside the setup function.
+- `audit-ubuntu.sh` parses the `APT_PACKAGES` array and `ensure_pkg` / `ensure_dotnet_tool <package> <command>` calls (one literal line each), asks setup for the rest — `--detect-env`, `--expected-clis` (non-mise CLIs, flags and `auto` resolved; the table is `expected_clis()` in setup), `--render-rc zsh|bash`, `--render-mise`, `--render-browser` — and reads flags and the three pins as "environment first, then setup's default" (`setup_param`).
 - Renaming `$Config` keys, the package array or a render flag breaks the audit; change both together.
+- Anything inside a render or a profile-block here-string is compared byte for byte, so every change to it is drift on every machine until setup reruns. Keep ADR numbers and other churn-prone text out of generated content.
 
 ## Version pins
 
@@ -36,7 +37,7 @@ Three pins in `setup-ubuntu.sh` track upstream support; `check-pins.sh` fails CI
 |---|---|---|
 | `DOTNET_SDK_VERSION` | 2026-09-24 → `10.0` | LTS every even November, 3 years of support. 8.0 leaves support 2026-11-10 |
 | `KUBECTL_VERSION` | 2026-09-24 → `v1.37` | Only the newest three minors get patches; kubectl must stay within one minor of the cluster |
-| `NODE_MAJOR_VERSION` | 2026-12-20 → `26` | Even majors go LTS each October; 26 Active LTS since 2026-10-20, 24 in maintenance to 2028-04-30. Node 25+ doesn't bundle corepack. The *default* only (`conf.d/node.toml`). Mirrored by `NodeMajorVersion` in `setup-windows.ps1` |
+| `NODE_MAJOR_VERSION` | 2026-12-20 → `26` | Even majors go LTS each October; 26 Active LTS since 2026-10-20, 24 in maintenance to 2028-04-30. Node 25+ doesn't bundle corepack. The *default* only (`conf.d/node.toml`) |
 
 ## Running the scripts
 

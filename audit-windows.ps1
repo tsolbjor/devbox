@@ -4,12 +4,12 @@
 # =========================
 #
 # Read-only DRIFT AUDIT for the Windows host. Compares the current machine against
-# what setup-windows.ps1 / update-windows.ps1 would install and configure, and
-# reports where they diverge. It changes NOTHING — every finding comes with a
-# two-way reconcile hint: how to fix the drift, and (for unexpected apps) how to
-# adopt it into setup so the report doubles as a setup-update worklist.
+# what setup-windows.ps1 would install and configure, and reports where they
+# diverge. It changes NOTHING — every finding comes with a two-way reconcile
+# hint: how to fix the drift, and (for unexpected apps) how to adopt it into
+# setup so the report doubles as a setup-update worklist.
 #
-# "Expected" state is parsed straight out of the setup scripts (winget -Id calls,
+# "Expected" state is parsed straight out of the setup script (winget -Id calls,
 # the $Config arrays, git/profile/cache settings) so this audit can never drift
 # from setup itself.
 #
@@ -25,19 +25,12 @@ param(
 
 $Config = @{
   SetupScript  = Join-Path $PSScriptRoot "setup-windows.ps1"
-  UpdateScript = Join-Path $PSScriptRoot "update-windows.ps1"
 
   CheckApps        = $true   # winget-managed apps: installed-not-in-setup + missing
   CheckNativeApps  = $true   # apps installed outside winget by their own installer
   CheckVSCodeExts  = $true   # code --list-extensions vs $Config.VSCodeExtensions
-  CheckNpmGlobals  = $true   # npm -g globals vs the ones setup installs
-  CheckDotnet      = $true   # .NET SDKs left behind: replaced feature bands/patches, out-of-support majors
   CheckConfigFiles = $true   # Nerd Font, Windows Terminal, PowerShell profiles, .wslconfig, cache env vars, git
-  CheckStartup     = $true   # devbox-managed startup (Dev Drive task, ssh-agent) + autostart inventory
-
-  # Microsoft's support calendar per .NET major, read by the .NET SDKs section
-  # (the same source `dotnet sdk check` uses). Unreachable → that check is skipped.
-  DotnetReleasesIndex = "https://builds.dotnet.microsoft.com/dotnet/release-metadata/releases-index.json"
+  CheckStartup     = $true   # what setup manages at startup: the Dev Drive task, Windows sudo
 
   # Things installed on purpose that are not part of the dev environment: personal
   # software, Office, browsers, runtime redistributables. Listing them here stops
@@ -48,11 +41,11 @@ $Config = @{
   Ignore = @{
     Apps       = @()
     Extensions = @()
-    NpmGlobals = @()
     # Regex over winget ids, for families that would otherwise need a dozen
-    # literal entries each. These ship as dependencies of other packages and are
-    # never something you would "adopt into setup" — bar the .NET SDKs, which the
-    # ".NET SDKs" section reports per version instead.
+    # literal entries each. These ship as dependencies of other packages, or with
+    # Windows itself (Windows Terminal, WSL), and are never something you would
+    # "adopt into setup". The .NET SDKs come from Visual Studio or a repo's needs;
+    # `dotnet sdk check` reports the ones out of support.
     Patterns   = @(
       '^Microsoft\.VCRedist\.',
       '^Microsoft\.VCLibs',
@@ -62,7 +55,9 @@ $Config = @{
       '^Microsoft\.DotNet\.Native\.',
       '^Microsoft\.DotNet\.SDK\.',
       '^Microsoft\.AppInstaller$',
-      '^Microsoft\.WindowsApp$'
+      '^Microsoft\.WindowsApp$',
+      '^Microsoft\.WindowsTerminal$',
+      '^Microsoft\.WSL$'
     )
   }
 }
@@ -79,7 +74,6 @@ $script:ignoredCount = 0
 # The "Extra" findings of each kind, kept for -Triage to offer up afterwards.
 $script:extraApps = @()
 $script:extraExts = @()
-$script:extraNpm  = @()
 # -Triage does its own rendering, so the ordinary report is collected silently.
 $script:quiet = $Triage.IsPresent
 
@@ -156,19 +150,6 @@ function Get-LiteralWingetIds {
     }
   }
   return ,$ids   # comma stops PowerShell enumerating the HashSet into an array
-}
-
-# npm packages setup installs globally (npm install -g <name>).
-function Get-ExpectedNpmGlobals {
-  param([string[]]$Paths)
-  $names = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
-  foreach ($p in $Paths) {
-    if (-not (Test-Path $p)) { continue }
-    foreach ($m in [regex]::Matches((Get-Content $p -Raw), 'npm\s+install\s+-g\s+((?:@[\w.-]+/)?\w[\w@\/.-]*)')) {
-      [void]$names.Add($m.Groups[1].Value)
-    }
-  }
-  return ,$names   # comma stops PowerShell enumerating the HashSet into an array
 }
 
 function Test-Command($Name) { return [bool](Get-Command $Name -ErrorAction SilentlyContinue) }
@@ -259,7 +240,7 @@ function Format-IgnoreLiteral {
   $nl = "`r`n"
   $sb = New-Object System.Text.StringBuilder
   [void]$sb.Append("@{$nl")
-  foreach ($k in @("Apps", "Extensions", "NpmGlobals", "Patterns")) {
+  foreach ($k in @("Apps", "Extensions", "Patterns")) {
     $vals = @(@($Ignore[$k]) | Where-Object { $_ } | Sort-Object -Unique)
     if ($vals.Count -eq 0) {
       [void]$sb.Append(("    {0,-10} = @(){1}" -f $k, $nl))
@@ -297,21 +278,17 @@ function Save-IgnoreList {
 
   $ext = $pair.Item2.Extent
   $updated = $raw.Substring(0, $ext.StartOffset) + (Format-IgnoreLiteral -Ignore $Ignore) + $raw.Substring($ext.EndOffset)
-  # WITH a BOM, explicitly — the encoding differs between Set-Content on 5.1 and
-  # on 7, so neither is left to decide. Without one, Windows PowerShell 5.1 reads
-  # the file as Windows-1252, where the UTF-8 bytes of ✓ / → / — include curly
-  # quotes that PowerShell parses as string delimiters, and the script no longer
-  # loads. $raw came from Get-Content, which already stripped the old BOM.
+  # WITH a BOM, as the repo's .ps1 files keep (ADR 0009). $raw came from
+  # Get-Content, which already stripped the old BOM.
   [System.IO.File]::WriteAllText($Path, $updated, (New-Object System.Text.UTF8Encoding($true)))
 }
 
 # --- load expected state ---
 if (-not (Test-Path $Config.SetupScript)) { throw "setup script not found: $($Config.SetupScript)" }
-$setup   = Get-SetupConfig -Path $Config.SetupScript
-$scripts = @($Config.SetupScript, $Config.UpdateScript)
+$setup = Get-SetupConfig -Path $Config.SetupScript
 
 Write-Host "devbox drift audit (Windows)" -ForegroundColor Cyan
-Write-Host "Comparing this machine against $(Split-Path $Config.SetupScript -Leaf) + $(Split-Path $Config.UpdateScript -Leaf)" -ForegroundColor DarkGray
+Write-Host "Comparing this machine against $(Split-Path $Config.SetupScript -Leaf)" -ForegroundColor DarkGray
 
 # ---------- Apps (winget) ----------
 if ($Config.CheckApps) {
@@ -319,10 +296,10 @@ if ($Config.CheckApps) {
   if (-not (Test-Command "winget")) {
     Report-Warn "winget not available — skipping app drift."
   } else {
-    $expected = Get-LiteralWingetIds -Paths $scripts
+    $expected = Get-LiteralWingetIds -Paths @($Config.SetupScript)
     # Installed through a variable (Install-WingetPackage -Id $x), so the literal
     # scrape above cannot see them.
-    foreach ($f in @($setup.Fonts) + @($setup.CloudCLIs) + @($setup.CliTools)) { if ($f) { [void]$expected.Add($f) } }
+    foreach ($f in @($setup.CloudCLIs) + @($setup.CliTools)) { if ($f) { [void]$expected.Add($f) } }
     # A package setup installs only behind a $Config flag is expected only while
     # the flag is on; otherwise turning one off (ADR 0009) would read as "missing".
     # One-line `if ($Config.X) { Install-WingetPackage -Id "Y" }` gates are read
@@ -334,7 +311,6 @@ if ($Config.CheckApps) {
       if (-not $setup[$m.Groups[1].Value]) { $gatedOff[$m.Groups[2].Value] = $m.Groups[1].Value }
     }
     $insideFunctions = @(
-      ,@("Schniz.fnm",        "InstallNode",          $setup.InstallNode)
       ,@("jdx.mise",          "InstallMise",          $setup.InstallMise)
       ,@("Starship.Starship", "Starship.Configure",   $setup.Starship.Configure)
       ,@("junegunn.fzf",      "ConfigurePwshExtras",  $setup.ConfigurePwshExtras)
@@ -342,9 +318,17 @@ if ($Config.CheckApps) {
     )
     foreach ($g in $insideFunctions) { if (-not $g[2]) { $gatedOff[$g[0]] = $g[1] } }
     foreach ($id in $gatedOff.Keys) { [void]$expected.Remove($id) }
-    # Setup installs the Nerd Font from its release zip, so winget never lists it;
-    # "Managed config" checks the font face instead.
-    if ($setup.NerdFont -and $setup.NerdFont.DownloadUrl) { [void]$expected.Remove($setup.NerdFont.PackageId) }
+    # winget packages setup replaces on purpose with another install of the same
+    # thing: id → why. Left over from an earlier setup or installed by hand, they
+    # get a remove hint only, never "adopt" or "ignore".
+    $superseded = @{}
+    if ($setup.NerdFont -and $setup.NerdFont.PackageId) {
+      $superseded[$setup.NerdFont.PackageId] = "setup installs the Nerd Font from its release zip"
+    }
+    if ($setup.InstallClaudeCode) {
+      $superseded["Anthropic.ClaudeCode"] = "setup installs Claude Code natively, which updates itself"
+    }
+    foreach ($id in $superseded.Keys) { [void]$expected.Remove($id) }
 
     $tmp = Join-Path $env:TEMP "devbox-winget-export.json"
     winget export -o $tmp --accept-source-agreements --disable-interactivity 2>$null | Out-Null
@@ -357,7 +341,8 @@ if ($Config.CheckApps) {
     $installedSet = [System.Collections.Generic.HashSet[string]]::new([string[]]$installed, [System.StringComparer]::OrdinalIgnoreCase)
 
     $missing  = @($expected) | Where-Object { -not $installedSet.Contains($_) }
-    $extraAll = @($installed | Sort-Object -Unique) | Where-Object { -not $expected.Contains($_) }
+    $replaced = @($installed | Sort-Object -Unique | Where-Object { $superseded.ContainsKey($_) })
+    $extraAll = @($installed | Sort-Object -Unique) | Where-Object { -not $expected.Contains($_) -and -not $superseded.ContainsKey($_) }
     $extra    = @($extraAll | Where-Object {
       -not (Test-Ignored -Name $_ -Exact $Config.Ignore.Apps -Patterns $Config.Ignore.Patterns)
     })
@@ -370,6 +355,11 @@ if ($Config.CheckApps) {
         "or rerun: .\setup-windows.ps1"
       )
     }
+    foreach ($id in $replaced) {
+      Report-Drift "Superseded winget package ($($superseded[$id])): $id" @(
+        "remove:  winget uninstall --id $id -e"
+      )
+    }
     foreach ($id in $extra) {
       if ($gatedOff.ContainsKey($id)) {
         Report-Drift "Extra (setup has it switched off): $id" @(
@@ -380,11 +370,11 @@ if ($Config.CheckApps) {
       }
       Report-Drift "Extra (installed, not in setup): $id" @(
         "remove:  winget uninstall --id $id",
-        "adopt:   add `"$id`" to a `$Config array (Fonts/CloudCLIs/CliTools) or an Install-WingetPackage -Id line in setup-windows.ps1",
+        "adopt:   add `"$id`" to a `$Config array (CloudCLIs/CliTools) or an Install-WingetPackage -Id line in setup-windows.ps1",
         "ignore:  .\audit-windows.ps1 -Triage   (not a dev tool — silence it)"
       )
     }
-    if (-not $missing -and -not $extra) { Report-Ok "winget apps match setup ($($expected.Count) expected)." }
+    if (-not $missing -and -not $extra -and -not $replaced) { Report-Ok "winget apps match setup ($($expected.Count) expected)." }
   }
 }
 
@@ -405,7 +395,7 @@ if ($Config.CheckNativeApps) {
     } else {
       # A claude.exe outside ~/.local/bin is a winget or npm copy winning the PATH
       # race. Only the native install updates itself, so the stale one has to go —
-      # a leftover winget package also shows up as "Extra" in the section above.
+      # a leftover winget package also shows up as superseded in the section above.
       $claudeNative = Join-Path $env:USERPROFILE ".local\bin"
       if ($claudeCmd.Source -notlike (Join-Path $claudeNative "*")) {
         Report-Drift "Claude Code on PATH is not the native install: $($claudeCmd.Source)" @(
@@ -415,21 +405,6 @@ if ($Config.CheckNativeApps) {
       } else {
         Report-Ok "Claude Code is the native install — it self-updates ($($claudeCmd.Source))."
       }
-    }
-  }
-  # OpenCode has no winget package; Ensure-OpenCode puts it in ~/.opencode/bin.
-  if ($setup.InstallOpenCode) {
-    $openCodeExe = Join-Path $env:USERPROFILE ".opencode\bin\opencode.exe"
-    if (-not (Test-Path $openCodeExe)) {
-      Report-Drift "Missing (setup installs it, not present): OpenCode" @(
-        "install: .\setup-windows.ps1"
-      )
-    } elseif (-not (Get-Command "opencode" -ErrorAction SilentlyContinue)) {
-      Report-Drift "OpenCode is installed but not on PATH: $openCodeExe" @(
-        "fix: .\setup-windows.ps1   (adds $(Split-Path $openCodeExe) to the user PATH)"
-      )
-    } else {
-      Report-Ok "OpenCode installed ($openCodeExe) — update-windows.ps1 keeps it current."
     }
   }
   # T3 Code on Windows is the desktop app (winget). A T3 CLI background service on
@@ -486,222 +461,13 @@ if ($Config.CheckVSCodeExts) {
   }
 }
 
-# ---------- Node (fnm) ----------
-# Setup provides Node through fnm, with npm globals in one prefix shared by every
-# version. Any other node.exe — the MSI, nvm-windows — is shadowed by fnm in a
-# profile-loaded shell but not elsewhere, and it rides the machine PATH into WSL.
-if ($Config.CheckNpmGlobals -and $setup.InstallNode) {
-  Write-Section "Node (fnm)"
-  if (-not (Test-Command "fnm")) {
-    Report-Drift "fnm not installed — setup provides Node through it" @("fix: .\setup-windows.ps1")
-  } else {
-    # Audit the fnm default whatever shell this runs in (and the npm globals
-    # section below reads the same npm).
-    fnm env --shell powershell | Out-String | Invoke-Expression
-    $clean = $true
-    $default = @(fnm list) | ForEach-Object { if ($_ -match '(v\d+\.\d+\.\d+).*\bdefault\b') { $Matches[1] } } | Select-Object -First 1
-    if ($default -like "v$($setup.NodeMajorVersion).*") {
-      Report-Ok "node $($setup.NodeMajorVersion).x is the fnm default ($default)."
-    } else {
-      $clean = $false
-      Report-Drift "node (fnm default): pinned $($setup.NodeMajorVersion).x, default $(if ($default) { $default } else { 'unset' })" @(
-        "fix:  fnm install $($setup.NodeMajorVersion); fnm default $($setup.NodeMajorVersion)",
-        "keep: change NodeMajorVersion in setup-windows.ps1"
-      )
-    }
-
-    $prefix = if ($setup.NpmGlobalPrefix) { $setup.NpmGlobalPrefix } else { Join-Path $env:APPDATA "npm" }
-    $npmrc = Join-Path $env:USERPROFILE ".npmrc"
-    if (-not ((Test-Path $npmrc) -and (@(Get-Content $npmrc) -contains "prefix=$prefix"))) {
-      $clean = $false
-      Report-Drift "npm global prefix is not $prefix (globals would be per Node version)" @("fix: .\setup-windows.ps1")
-    }
-
-    if (Test-Path (Join-Path $env:ProgramFiles "nodejs\node.exe")) {
-      $clean = $false
-      Report-Drift "Node.js MSI installed alongside fnm ($env:ProgramFiles\nodejs)" @(
-        "fix: .\setup-windows.ps1   (offers to uninstall it; MigrateLegacyNode = 'yes' skips the prompt)",
-        "or:  winget uninstall --id OpenJS.NodeJS.LTS   (or OpenJS.NodeJS)"
-      )
-    }
-    if ($env:NVM_HOME) {
-      $clean = $false
-      Report-Drift "nvm-windows installed alongside fnm ($env:NVM_HOME)" @(
-        "fix: .\setup-windows.ps1   (offers to move its globals under fnm and uninstall it)",
-        "or:  winget uninstall --id CoreyButler.NVMforWindows"
-      )
-    }
-    $nodeCmd = Get-Command "node" -ErrorAction SilentlyContinue
-    if ($nodeCmd -and $nodeCmd.Source -notmatch 'fnm_multishells') {
-      $clean = $false
-      Report-Drift "node on PATH is not fnm's: $($nodeCmd.Source)" @("find them: where.exe node")
-    }
-    if ($clean) { Report-Ok "fnm is the only Node provider; npm globals in $prefix." }
-  }
-}
-
-# ---------- npm globals ----------
-# Only while setup provides host Node (InstallNode, off by default since ADR 0009):
-# otherwise setup's globals are not expected, and a host Node someone keeps is theirs.
-if ($Config.CheckNpmGlobals -and $setup.InstallNode) {
-  Write-Section "npm -g globals"
-  if (-not (Test-Command "npm")) {
-    Report-Warn "npm not on PATH — skipping npm global drift."
-  } else {
-    $expected = Get-ExpectedNpmGlobals -Paths $scripts
-    $globals = @()
-    try {
-      $lsJson = npm ls -g --depth=0 --json 2>$null | Out-String | ConvertFrom-Json
-      if ($lsJson.PSObject.Properties.Name -contains 'dependencies') {
-        $globals = @($lsJson.dependencies.PSObject.Properties.Name) | Where-Object { $_ -ne 'npm' }
-      }
-    } catch { Report-Warn "Could not parse 'npm ls -g'." }
-
-    $insSet = [System.Collections.Generic.HashSet[string]]::new([string[]]$globals, [System.StringComparer]::OrdinalIgnoreCase)
-    $missingNpm  = @($expected | Where-Object { -not $insSet.Contains($_) })
-    $extraNpmAll = @($globals  | Where-Object { -not $expected.Contains($_) })
-    $extraNpm    = @($extraNpmAll | Where-Object { -not (Test-Ignored -Name $_ -Exact $Config.Ignore.NpmGlobals) })
-    $script:ignoredCount += ($extraNpmAll.Count - $extraNpm.Count)
-    $script:extraNpm = $extraNpm
-
-    foreach ($e in $missingNpm) {
-      Report-Drift "Missing npm global: $e" @("install: npm install -g $e")
-    }
-    foreach ($g in $extraNpm) {
-      Report-Drift "Extra npm global (not in setup): $g" @(
-        "remove: npm uninstall -g $g",
-        "adopt:  add 'npm install -g $g' to Ensure-Node in setup-windows.ps1",
-        "ignore: .\audit-windows.ps1 -Triage"
-      )
-    }
-    if ($missingNpm.Count -eq 0 -and $extraNpm.Count -eq 0) {
-      Report-Ok "npm globals match setup."
-    }
-  }
-}
-
-# ---------- .NET SDKs ----------
-# Setup installs no .NET on Windows, but winget's Microsoft.DotNet.SDK.<major>
-# packages and Visual Studio do, and neither ever removes one: each new feature
-# band is its own MSI next to the old ones, and a major stays after it leaves
-# support. Each SDK also holds on to the runtime it brought, so the runtimes
-# pile up with them. This reports what a newer SDK of the same major replaces
-# and every out-of-support major. Removing is left to you, because a global.json
-# with the default rollForward (latestPatch) is locked to its feature band.
-if ($Config.CheckDotnet) {
-  Write-Section ".NET SDKs"
-  if (-not (Test-Command "dotnet")) {
-    Report-Ok "No .NET SDK installed (setup installs none)."
-  } else {
-    $driftBefore = $script:driftCount
-    # Previews (10.0.100-rc.1...) never match and are left alone.
-    $sdks = @(dotnet --list-sdks 2>$null | ForEach-Object {
-      if ($_ -match '^(\d+)\.(\d+)\.(\d+)\s') {
-        [pscustomobject]@{
-          Text    = "$($Matches[1]).$($Matches[2]).$($Matches[3])"
-          Version = [version]"$($Matches[1]).$($Matches[2]).$($Matches[3])"
-          Major   = [int]$Matches[1]
-          Channel = "$($Matches[1]).$($Matches[2])"
-          Band    = [math]::Floor([int]$Matches[3] / 100)
-        }
-      }
-    })
-
-    # Channel → end-of-support date, for the channels already past it.
-    $eol = @{}
-    $supportKnown = $false
-    try {
-      [Net.ServicePointManager]::SecurityProtocol =
-        [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
-      $index = Invoke-RestMethod -Uri $Config.DotnetReleasesIndex -TimeoutSec 20
-      foreach ($r in @($index.'releases-index')) {
-        $eolDate = [datetime]::MinValue
-        $pastDate = $r.'eol-date' -and
-          [datetime]::TryParseExact([string]$r.'eol-date', 'yyyy-MM-dd', [Globalization.CultureInfo]::InvariantCulture,
-            [Globalization.DateTimeStyles]::None, [ref]$eolDate) -and
-          $eolDate -le (Get-Date).Date
-        if ($r.'support-phase' -eq 'eol' -or $pastDate) { $eol[[string]$r.'channel-version'] = [string]$r.'eol-date' }
-      }
-      $supportKnown = $true
-    } catch {
-      Report-Warn "Could not read the .NET release index — skipping the support check ($($_.Exception.Message))."
-    }
-
-    # Visual Studio installs its SDK under its own uninstall entry, which winget
-    # cannot remove; the VS Installer has to.
-    $arpNames = @(Get-ItemProperty -Path @(
-        'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*',
-        'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*'
-      ) -ErrorAction SilentlyContinue |
-      Where-Object { $_.PSObject.Properties['DisplayName'] -and $_.DisplayName -like 'Microsoft .NET SDK *' } |
-      ForEach-Object { $_.DisplayName })
-    $removeHint = {
-      param($sdk)
-      if ($arpNames | Where-Object { $_ -like "Microsoft .NET SDK $($sdk.Text) *from Visual Studio*" }) {
-        "remove:  Visual Studio Installer > Modify > Individual components (Visual Studio owns this SDK)"
-      } else {
-        "remove:  winget uninstall --id Microsoft.DotNet.SDK.$($sdk.Major) --version $($sdk.Text)   (or Settings > Apps > Installed apps)"
-      }
-    }
-
-    foreach ($g in @($sdks | Group-Object Channel)) {
-      $channel = $g.Name
-      $inChannel = @($g.Group | Sort-Object Version)
-      if ($eol.ContainsKey($channel)) {
-        foreach ($s in $inChannel) {
-          Report-Drift ".NET SDK $($s.Text): .NET $channel is out of support (since $($eol[$channel]))" @(
-            (& $removeHint $s),
-            "keep:    only while a repo still has to run on net$channel — it gets no security fixes"
-          )
-        }
-        continue
-      }
-      $newest = $inChannel[-1]
-      foreach ($s in $inChannel | Where-Object { $_.Version -ne $newest.Version }) {
-        $why = if ($s.Band -lt $newest.Band) { "feature band $($s.Band)xx, replaced by $($newest.Text)" } else { "replaced by patch $($newest.Text)" }
-        Report-Drift ".NET SDK $($s.Text): $why" @(
-          (& $removeHint $s),
-          "keep:    only if a global.json pins $channel.$($s.Band)xx with rollForward latestPatch (the default) or disable"
-        )
-      }
-    }
-
-    # Runtimes of a supported major that a newer patch replaces mostly go away
-    # with the SDKs above, so they are listed, not counted. Out-of-support ones
-    # are drift: nothing patches them any more.
-    $runtimes = @(dotnet --list-runtimes 2>$null | ForEach-Object {
-      if ($_ -match '^(\S+) ((\d+)\.(\d+)\.\d+)\s') {
-        [pscustomobject]@{ Name = $Matches[1]; Text = $Matches[2]; Version = [version]$Matches[2]; Channel = "$($Matches[3]).$($Matches[4])" }
-      }
-    })
-    foreach ($g in @($runtimes | Group-Object Channel)) {
-      $channel = $g.Name
-      if ($eol.ContainsKey($channel)) {
-        $list = (@($g.Group | Sort-Object Name, Version | ForEach-Object { "$($_.Name) $($_.Text)" }) -join ', ')
-        Report-Drift ".NET $channel runtimes, out of support: $list" @(
-          "remove:  most leave with the .NET $channel SDKs above; the rest: winget list Microsoft.DotNet, or Settings > Apps > Installed apps",
-          "keep:    only while an app you run still needs net$channel"
-        )
-        continue
-      }
-      foreach ($fw in @($g.Group | Group-Object Name)) {
-        $sorted = @($fw.Group | Sort-Object Version)
-        if ($sorted.Count -gt 1) {
-          $old = ($sorted[0..($sorted.Count - 2)] | ForEach-Object { $_.Text }) -join ', '
-          Report-Info "$($fw.Name) $old next to $($sorted[-1].Text) — removed with the SDK that brought it"
-        }
-      }
-    }
-
-    if ($script:driftCount -eq $driftBefore) {
-      $kept = (@($sdks | ForEach-Object { $_.Text }) -join ', ')
-      if ($supportKnown) {
-        Report-Ok ".NET SDKs: newest of each major, all in support ($kept)."
-      } else {
-        Report-Ok ".NET SDKs: newest of each major ($kept); support not checked."
-      }
-    }
-  }
+# ---------- .NET ----------
+# Setup installs no .NET on Windows; Visual Studio and winget's
+# Microsoft.DotNet.SDK.<major> packages never remove an old one. The SDK reports
+# what is out of support itself.
+if (Test-Command "dotnet") {
+  Write-Section ".NET"
+  Report-Info "Setup installs no .NET here. Old or out-of-support SDKs: dotnet sdk check"
 }
 
 # ---------- Config files ----------
@@ -711,7 +477,7 @@ if ($Config.CheckConfigFiles) {
   # The Nerd Font comes from a zip, not winget, so look for its face among the
   # registered fonts ("JetBrainsMono NFM Regular (TrueType)", machine or per-user).
   $nf = $setup.NerdFont
-  if ($nf -and $nf.DownloadUrl -and $setup.Fonts -contains $nf.PackageId) {
+  if ($nf -and $nf.DownloadUrl) {
     $fontNames = @("HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts",
                    "HKCU:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts") | ForEach-Object {
       $fontKey = Get-Item -LiteralPath $_ -ErrorAction SilentlyContinue
@@ -827,28 +593,18 @@ if ($Config.CheckConfigFiles) {
       } else { Report-Ok "Windows Terminal settings match setup." }
     }
   }
-  # PowerShell profile — Starship init + the managed blocks. pwsh 7 only (ADR 0009):
-  # blocks left in the Windows PowerShell 5.1 profile are no longer checked.
+  # PowerShell profile — the managed blocks. pwsh 7 only (ADR 0009): blocks left
+  # in the Windows PowerShell 5.1 profile are not checked.
   $docs = [Environment]::GetFolderPath("MyDocuments")
   $profiles = @(
     @{ Name = "PS7"; Path = Join-Path $docs "PowerShell\Microsoft.PowerShell_profile.ps1" }
   )
   foreach ($p in $profiles) {
     $content = if (Test-Path $p.Path) { Get-Content $p.Path -Raw } else { "" }
-    $starshipManaged = $content -match '(?m)^# --- devbox: starship'
-    if ($setup.Starship.Configure -and $content -notmatch 'starship(\.exe)?[''"]?\s+init') {
-      Report-Drift "$($p.Name) profile missing Starship init." @("fix: .\setup-windows.ps1")
-    } elseif ($setup.Starship.Configure -and -not $starshipManaged -and
-              $content -match '(?m)^[ \t]*Invoke-Expression \(&starship init powershell\)[ \t]*\r?$') {
-      Report-Drift "$($p.Name) profile has the unguarded Starship line; every new shell errors if starship goes missing." @(
-        "fix: .\setup-windows.ps1 (swaps it for a guarded block in place)"
-      )
-    }
     $blocks = @(
-      @{ Enabled = $setup.Starship.Configure -and $starshipManaged; Marker = "starship"; Label = "Starship"; Func = "Ensure-StarshipPowerShell" }
+      @{ Enabled = $setup.Starship.Configure;  Marker = "starship";               Label = "Starship";         Func = "Ensure-StarshipPowerShell" }
       @{ Enabled = $setup.ConfigurePwshExtras; Marker = "PSReadLine predictions"; Label = "PSReadLine/PSFzf"; Func = "Ensure-PowerShellExperience" }
       @{ Enabled = $setup.ShowCwdInTabTitle;   Marker = "tab title";              Label = "tab-title";        Func = "Ensure-ShellTabTitle" }
-      @{ Enabled = $setup.InstallNode;         Marker = "fnm";                    Label = "fnm";              Func = "Ensure-Node" }
       @{ Enabled = $setup.InstallMise;         Marker = "mise";                   Label = "mise";             Func = "Ensure-Mise" }
     )
     foreach ($b in $blocks) {
@@ -875,14 +631,6 @@ if ($Config.CheckConfigFiles) {
         )
       }
     }
-    # Only the last prompt engine to initialise wins; a second one is wasted startup
-    # time at best, and a broken command at worst once its binary is uninstalled.
-    if ($setup.Starship.Configure -and $content -match 'oh-my-posh') {
-      Report-Drift "$($p.Name) profile initialises oh-my-posh as well as Starship." @(
-        "fix: remove the oh-my-posh line from $($p.Path)",
-        "keep it instead: set `$Config.Starship.Configure = `$false in setup-windows.ps1"
-      )
-    }
   }
 
   # ~/.wslconfig — each key setup manages, the same way Ensure-WSLConfigFile
@@ -892,8 +640,11 @@ if ($Config.CheckConfigFiles) {
     $wslLines = @(Get-Content $wslConfPath)
     $wc = $setup.WslConfig
     $cs = Get-CimInstance Win32_ComputerSystem
+    # Get-SystemResources + Get-WslAllocation in setup: GB rounded to one decimal
+    # first, then 75% of that floored, so 31.97 GB of RAM gives 24GB, not 23GB.
+    $ramGB = [Math]::Round($cs.TotalPhysicalMemory / 1GB, 1)
     $want = [ordered]@{
-      "wsl2.memory"                    = if ($wc.memory) { "$($wc.memory)" } else { "$([Math]::Max(2, [Math]::Floor($cs.TotalPhysicalMemory / 1GB * 0.75)))GB" }
+      "wsl2.memory"                    = if ($wc.memory) { "$($wc.memory)" } else { "$([Math]::Max(2, [Math]::Floor($ramGB * 0.75)))GB" }
       "wsl2.processors"                = if ($wc.processors) { "$($wc.processors)" } else { "$([Math]::Max(1, [int]$cs.NumberOfLogicalProcessors))" }
       "wsl2.swap"                      = if ($null -ne $wc.swap) { "$($wc.swap)" } else { $null }
       "wsl2.networkingMode"            = $wc.networkingMode
@@ -956,14 +707,6 @@ if ($Config.CheckConfigFiles) {
         "fix:  .\setup-windows.ps1",
         "keep: set `$Config.AzureCli.AzdUseAzCliAuth = `$false in setup-windows.ps1"
       )
-    }
-  }
-
-  # yazi's file(1): setup points YAZI_FILE_ONE at Git's file.exe.
-  if (@($setup.CliTools) -contains "sxyazi.yazi") {
-    $yf = [Environment]::GetEnvironmentVariable("YAZI_FILE_ONE", "User")
-    if (-not $yf -or -not (Test-Path $yf)) {
-      Report-Drift "env YAZI_FILE_ONE = '$yf' (expected Git's usr\bin\file.exe) — yazi can't detect mime types." @("fix: .\setup-windows.ps1")
     }
   }
 
@@ -1041,8 +784,6 @@ if ($Config.CheckConfigFiles) {
 if ($Config.CheckStartup) {
   Write-Section "Startup & services"
 
-  # --- devbox-managed autostart (drift if wrong) ---
-
   # Dev Drive re-attach task registered by bootstrap-windows.ps1.
   $devDriveTask = "DevboxMountDevDrive"
   $task = Get-ScheduledTask -TaskName $devDriveTask -ErrorAction SilentlyContinue
@@ -1054,21 +795,6 @@ if ($Config.CheckStartup) {
     }
   } else {
     Report-Warn "Scheduled task '$devDriveTask' not found (expected only if the Dev Drive was created by bootstrap-windows.ps1)."
-  }
-
-  # ssh-agent — setup sets StartupType Automatic.
-  $ssh = Get-Service -Name "ssh-agent" -ErrorAction SilentlyContinue
-  if ($ssh) {
-    if ($ssh.StartType -ne 'Automatic') {
-      Report-Drift "ssh-agent StartupType is '$($ssh.StartType)' (expected Automatic)." @(
-        "fix: Set-Service -Name ssh-agent -StartupType Automatic",
-        "or rerun: .\setup-windows.ps1"
-      )
-    } else {
-      Report-Ok "ssh-agent StartupType = Automatic (Status: $($ssh.Status))."
-    }
-  } else {
-    Report-Warn "ssh-agent service not found (enable OpenSSH Client in Optional Features)."
   }
 
   # Windows sudo — setup enables it when off (any mode counts; setup keeps the user's).
@@ -1084,61 +810,6 @@ if ($Config.CheckStartup) {
       )
     }
   }
-
-  # --- autostart inventory (informational — not counted as drift) ---
-  Write-Host "  autostart inventory (informational — review, adopt into setup, or remove):" -ForegroundColor DarkGray
-
-  # Non-Microsoft scheduled tasks that fire at logon or boot.
-  try {
-    $userTasks = @(Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object {
-      $_.TaskName -ne $devDriveTask -and
-      $_.TaskPath -notlike '\Microsoft\*' -and
-      $_.State -ne 'Disabled' -and
-      @($_.Triggers | Where-Object { $_.CimClass.CimClassName -in 'MSFT_TaskLogonTrigger','MSFT_TaskBootTrigger' }).Count -gt 0
-    })
-    foreach ($t in $userTasks) { Report-Info "task (logon/boot): $($t.TaskPath)$($t.TaskName)" }
-  } catch {}
-
-  # Run keys (per-user + machine, incl. WOW6432Node).
-  $runKeys = @(
-    'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run',
-    'HKLM:\Software\Microsoft\Windows\CurrentVersion\Run',
-    'HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Run'
-  )
-  foreach ($rk in $runKeys) {
-    if (Test-Path $rk) {
-      $props = Get-ItemProperty $rk
-      foreach ($p in $props.PSObject.Properties) {
-        if ($p.Name -notmatch '^PS(Path|ParentPath|ChildName|Provider|Drive)$') {
-          Report-Info "Run key [$(Split-Path $rk -Leaf)@$($rk.Split(':')[0])]: $($p.Name)"
-        }
-      }
-    }
-  }
-
-  # Startup-folder shortcuts (user + all-users).
-  $startupDirs = @(
-    [Environment]::GetFolderPath('Startup'),
-    (Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs\StartUp')
-  )
-  foreach ($d in $startupDirs) {
-    if ($d -and (Test-Path $d)) {
-      foreach ($item in Get-ChildItem $d -File -ErrorAction SilentlyContinue) {
-        Report-Info "startup folder: $($item.Name)"
-      }
-    }
-  }
-
-  # Auto-start services running from outside %SystemRoot% (i.e. third-party).
-  try {
-    $sysRoot = $env:SystemRoot
-    $svcs = @(Get-CimInstance Win32_Service -ErrorAction SilentlyContinue | Where-Object {
-      $_.StartMode -eq 'Auto' -and $_.PathName -and ($_.PathName -notmatch [regex]::Escape($sysRoot))
-    })
-    foreach ($s in $svcs | Sort-Object Name) {
-      Report-Info "auto service: $($s.Name) [$($s.State)]"
-    }
-  } catch {}
 }
 
 # ---------- triage ----------
@@ -1150,14 +821,12 @@ if ($Triage) {
   $ignore = @{
     Apps       = @($Config.Ignore.Apps)
     Extensions = @($Config.Ignore.Extensions)
-    NpmGlobals = @($Config.Ignore.NpmGlobals)
     Patterns   = @($Config.Ignore.Patterns)
   }
 
   $rounds = @(
     @{ Key = "Apps";       Items = $script:extraApps; Label = "winget apps" },
-    @{ Key = "Extensions"; Items = $script:extraExts; Label = "VS Code extensions" },
-    @{ Key = "NpmGlobals"; Items = $script:extraNpm;  Label = "npm globals" }
+    @{ Key = "Extensions"; Items = $script:extraExts; Label = "VS Code extensions" }
   )
 
   $added = 0

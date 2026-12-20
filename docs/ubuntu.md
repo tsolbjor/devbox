@@ -67,14 +67,11 @@ Commits and tags are then SSH-signed with `~/.ssh/id_ed25519`
 - **GitHub:** add the public key under Settings → SSH and GPG keys → *New SSH key*,
   with key type **Signing Key**. That gives the Verified badge. An authentication key
   is not needed, because git logs in over HTTPS.
-- **Once per WSL start:** the key has to be in the agent. The first signed commit
-  in a terminal asks for the passphrase and loads it; `ssh-add` does the same up
-  front. Tools that commit without a terminal (T3 Code's agents, scripts) cannot
-  ask, so until then their commits fail with *devbox: your signing key is not
-  loaded in the agent — run ssh-add*. They find the agent on their own through
-  git's signing wrapper, `~/.config/devbox/ssh-sign`, even though they never read
-  your shell config. A move to Windows' ssh-agent, which keeps the key across
-  restarts, is planned.
+- **The key must be in an agent.** Git signs through the session's agent, so load the
+  key once per session: `eval "$(ssh-agent -s)"; ssh-add` (WSL), or rely on the
+  desktop session's agent on native Ubuntu, or use the 1Password SSH agent. Until
+  then commits fail, including those from tools without a terminal (T3 Code's
+  agents).
 - **Dev containers:** VS Code forwards the agent into the container. `user.signingkey`
   holds the key itself (`key::ssh-ed25519 …`), not a path, so signing works there as
   well.
@@ -86,9 +83,9 @@ Commits and tags are then SSH-signed with `~/.ssh/id_ed25519`
 
 | Category | What gets set up |
 |---|---|
-| Shell | zsh (set as default), Starship, fzf, zoxide, zsh-autosuggestions + zsh-syntax-highlighting — all configured in a generated `~/.config/devbox/<shell>rc`; your `~/.zshrc`/`~/.bashrc` only gets one loader block, and stays yours |
-| Shell UX | 200 000-line history for bash and zsh (flushed per command), inline suggestions in a readable colour, PSReadLine-style accept keys (`→`, `Ctrl+→`, `Tab`), `Ctrl+R` history picker |
-| Dev tools | git, build-essential, ripgrep, fd, bat, eza, jq, yq, sops, wget, zip, git-delta, lazygit, glow, yazi, micro, GitHub CLI, 1Password CLI (`op`, see below), Node.js via mise (a repo's `.nvmrc` / `.node-version` picks its version) |
+| Shell | zsh (set as default), oh-my-zsh as a framework, Starship, fzf, zoxide, zsh-autosuggestions + zsh-syntax-highlighting + fzf-tab (oh-my-zsh plugins) — all configured in a generated `~/.config/devbox/<shell>rc`; your `~/.zshrc`/`~/.bashrc` only gets one loader block, and stays yours |
+| Shell UX | 200 000-line history for bash and zsh (flushed per command), inline suggestions in a readable colour, PSReadLine-style accept keys (`→` at the end of the line, `Ctrl+Space`, `Ctrl+→`, `Tab`), `Ctrl+R` history picker |
+| Dev tools | git, build-essential, ripgrep, fd, bat, eza, jq, yq, sops, wget, zip, git-delta, lazygit, glow, yazi, micro, GitHub CLI, 1Password CLI (`op`; native only — on WSL `op` is the Windows `op.exe`, see below), Node.js via mise (a repo's `.nvmrc` / `.node-version` picks its version) |
 | Desktop apps | 1Password (native Ubuntu only — on WSL the Windows app is the one to use; `INSTALL_1PASSWORD_APP=true` forces it) |
 | Agentic CLIs | Claude Code (native install, self-updating), Codex (npm global), OpenCode (`opencode`, its own installer into `~/.opencode/bin` with a `~/.local/bin` shim; `update-ubuntu.sh` reinstalls when a newer release is out), T3 Code (`t3`, native Ubuntu only — its own installer; `update-ubuntu.sh` runs `t3 update`. On WSL the Windows desktop app runs its own server in the distro, see [below](#t3-code-on-wsl)) |
 | Languages | .NET SDK (10 LTS, newest feature band, in `~/.dotnet` — Ubuntu's apt feed stops at 1xx), Aspire CLI, `dotnet outdated` (NuGet's `ncu`), Python (venv/pip/pipx/uv) |
@@ -99,7 +96,7 @@ Commits and tags are then SSH-signed with `~/.ssh/id_ed25519`
 | Azure | Azure CLI (Microsoft's apt repo, extensions in one shared `AZURE_EXTENSION_DIR`), `azd` signing in through az; an az login per folder via mise (below) |
 | Containers | verifies docker answers — on WSL, that Rancher Desktop's docker is wired in |
 | Git | user config (on WSL auto-detected from Windows), defaults, SSH commit signing (opt-in), on WSL HTTPS auth via the Windows Git Credential Manager |
-| SSH | only with `GIT_SIGN_COMMITS=true` (off by default): an ed25519 key that **signs** commits — git logs in over HTTPS, not SSH. It gets a passphrase, so setup creates it only in a terminal; an older key without one is offered `ssh-keygen -p`. Git signs through an agent: `devbox-ssh-agent.service` (a systemd user unit), or the session's own agent when it has one. See [Signing commits](#signing-commits) |
+| SSH | only with `GIT_SIGN_COMMITS=true` (off by default): an ed25519 key with a passphrase that **signs** commits — git logs in over HTTPS, not SSH. Setup creates it only in a terminal; git signs through the session's agent. See [Signing commits](#signing-commits) |
 | System | on WSL: /etc/wsl.conf (automount metadata, systemd — merged key by key, other settings kept) |
 
 Keyboard shortcuts and how-tos for the shell tools are in the
@@ -158,20 +155,17 @@ each line becoming an `[env]` key.
 
 ## 1Password CLI on WSL
 
-`op` is installed from 1Password's apt repo, but on WSL that Linux binary cannot
-reach the 1Password desktop app on Windows, so it cannot unlock through the app
-(Windows Hello). The generated shell config therefore aliases `op` to the Windows
-`op.exe` that `setup-windows.ps1` installs, whenever it runs on WSL and finds
-`op.exe` on the PATH. Turn on *Settings → Developer → Integrate with 1Password
-CLI* in the Windows app once. `command op` (or `\op`) still reaches the Linux
-binary, which works with `op signin` or a service account token
-(`OP_SERVICE_ACCOUNT_TOKEN`). `OP_USE_WINDOWS_EXE=false` drops the alias.
+On WSL a Linux `op` cannot reach the 1Password desktop app on Windows, so it cannot
+unlock through it (Windows Hello). Setup therefore installs no Linux `op` there
+(`INSTALL_1PASSWORD_CLI=auto`), and the generated shell config aliases `op` to the
+Windows `op.exe` that `setup-windows.ps1` installs. Turn on *Settings → Developer →
+Integrate with 1Password CLI* in the Windows app once. The alias only applies at
+the prompt, so a script calls `op.exe` itself. `OP_USE_WINDOWS_EXE=false` drops the
+alias; `INSTALL_1PASSWORD_CLI=true` installs the Linux `op` anyway (for `op signin`
+or a service account token).
 
-The alias only applies at the prompt. A script that calls `op` gets the Linux
-binary, so call `op.exe` there when it needs the app.
-
-On native Ubuntu, setup also installs the 1Password desktop app, and the same
-setting there lets the apt `op` unlock through it.
+On native Ubuntu, setup installs `op` from 1Password's apt repo plus the desktop app,
+and the same setting lets `op` unlock through the app.
 
 ## Sign-in pages open in Edge on WSL
 
@@ -194,10 +188,9 @@ updates its own server inside WSL, so agents run next to the code. Setup install
 only the agent CLIs (Claude Code, Codex) here, and they are signed in here.
 
 Setup therefore installs no `t3` CLI on WSL (`INSTALL_T3_CODE=auto` installs it
-on native Ubuntu only). A CLI left by an earlier setup would compete with the
-app's server for `~/.t3`, so setup offers to remove it with `t3 uninstall`
-(`MIGRATE_WSL_T3_CODE=ask|yes|no`). Your projects and threads in
-`~/.t3/userdata` are kept, and `audit-ubuntu.sh` reports a leftover CLI. The same
+on native Ubuntu only). A CLI an earlier setup left there competes with the app's
+server for `~/.t3`; remove it with `t3 uninstall` (your projects and threads in
+`~/.t3/userdata` are kept). The same
 applies on Windows: a T3 CLI service there holds the app's own `~/.t3`, and the
 app then refuses to start ("This T3 home is unavailable"). `setup-windows.ps1`
 removes that service. See [ADR 0007](adr/0007-agent-tools-from-vendor-installers.md).
@@ -209,9 +202,7 @@ export them as env vars) before running. No changes to the implementation sectio
 are needed for common adjustments.
 
 Set `INSTALL_KUBECTL=false` to skip Kubernetes tools; toggle `INSTALL_DOTNET` /
-`INSTALL_PYTHON` (or pin `DOTNET_SDK_VERSION`; a machine with apt's `dotnet-sdk-*`
-from an older setup is offered a move to `~/.dotnet` — `MIGRATE_APT_DOTNET=yes|no`
-answers for it); set `GIT_SIGN_COMMITS=true` to SSH-sign commits; change
+`INSTALL_PYTHON` (or pin `DOTNET_SDK_VERSION`); set `GIT_SIGN_COMMITS=true` to SSH-sign commits; change
 `STARSHIP_PRESET` to any name from [starship.rs/presets](https://starship.rs/presets/)
 (or empty for the built-in default); set `WSL_ENABLE_SYSTEMD=false` on older
 Windows builds.

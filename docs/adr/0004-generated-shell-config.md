@@ -33,7 +33,7 @@ stops drawing inline suggestions in this stack.
 - **Prompt:** Starship, in zsh, bash and pwsh 7, from one `starship.toml` preset.
 - **oh-my-zsh** is a framework only (`ZSH_THEME=""`): completion defaults, git aliases,
   tab titles. zsh-autosuggestions, zsh-syntax-highlighting and fzf-tab load from
-  `custom/plugins` git clones; the apt packages are a fallback. Each plugin loads once.
+  `custom/plugins` git clones only. Each plugin loads once.
 
 ## Alternatives considered
 
@@ -41,6 +41,8 @@ stops drawing inline suggestions in this stack.
   own lines sit, and the audit has to check positions.
 - **Replace oh-my-zsh with a lighter plugin manager (antidote):** nothing has displaced
   it, and startup hasn't been measured as slow. Measure with `zprof` before acting.
+- **The apt plugin packages as a fallback:** only reached with oh-my-zsh off, and the
+  apt zsh-autosuggestions (0.7.0) stops drawing suggestions in this stack anyway.
 - **chezmoi:** templates instead of a render the audit can diff, for no gain with one
   shared config.
 

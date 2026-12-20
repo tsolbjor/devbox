@@ -11,7 +11,7 @@ nothing new, only upgrade what's there. Safe to rerun anytime.
 
 ```powershell
 # Windows — as Administrator: OS updates, Defender defs, Store apps, WSL,
-# winget upgrade --all, OpenCode, and Node's patch and npm globals when fnm/npm exist
+# winget upgrade --all
 .\update-windows.ps1
 ```
 
@@ -26,22 +26,13 @@ bash update-ubuntu.sh
 Toggle individual steps in each script's `PARAMETERS` block (or via `--skip-*`
 flags / env vars on Ubuntu).
 
-**Per-user winget installs** (Aspire CLI, devtunnel, …) cannot be upgraded from
+**Per-user winget installs** (devtunnel, apps you installed yourself, …) cannot be upgraded from
 an elevated session. So when `winget upgrade --all` fails, `update-windows.ps1`
 retries every package that still has an upgrade pending as you, without
 elevation, through a one-off scheduled task it removes afterwards. Whatever is
 still pending after that (or when the task cannot run because the elevated
 account is not the one signed in) fails the step and is listed with the
 `winget upgrade --id <id> -e` to run by hand.
-
-One thing `update-windows.ps1` reports with `⚠` but does not do itself:
-
-- **npm install scripts.** npm runs no install script that `allow-scripts` does
-  not allow, so a global whose postinstall fetches a binary
-  (azure-functions-core-tools, esbuild) is left with the old one or none. The run
-  names the skipped packages and the globals that pull them in, and prints the
-  `npm install -g --allow-scripts=…` that reinstalls them. Allowing them is a
-  trust decision, so the script does not make it for you.
 
 ## Detecting drift
 
@@ -52,8 +43,8 @@ list) — and derive "expected" state by parsing the setup scripts themselves,
 so they can't fall out of sync with what setup actually does.
 
 ```powershell
-# Windows: winget apps / VS Code extensions / npm globals not in (or missing
-# from) setup, .NET SDKs left behind, plus managed-config drift (Nerd Font,
+# Windows: winget apps / VS Code extensions not in (or missing from) setup,
+# winget packages setup replaced, plus managed-config drift (Nerd Font,
 # Windows Terminal, PowerShell profiles, .wslconfig, cache env vars, Git)
 .\audit-windows.ps1
 ```
@@ -66,15 +57,12 @@ bash audit-ubuntu.sh              # add --apt-extras / --local-bin for noisier c
 ```
 
 Setup installs no .NET on Windows, but winget's `Microsoft.DotNet.SDK.<major>`
-packages and Visual Studio do, and neither removes anything: each new feature
-band installs next to the old one, and a major stays after it leaves support.
-The audit's *.NET SDKs* section reports every SDK that a newer one of the same
-major replaces, and every SDK and runtime of an out-of-support major (according
-to Microsoft's release index, the source `dotnet sdk check` uses), each with its
-`winget uninstall --id Microsoft.DotNet.SDK.<major> --version <v>` line. Before
-removing an older band, check that no repo's `global.json` pins it with the
-default `rollForward: latestPatch`. On Ubuntu, `update-ubuntu.sh` already prunes
-replaced patches in `~/.dotnet`.
+packages and Visual Studio do, and neither removes old feature bands or
+out-of-support majors. When `dotnet` is on the PATH, the audit points to
+`dotnet sdk check`, Microsoft's own report of what is outdated or out of support;
+remove with `winget uninstall --id Microsoft.DotNet.SDK.<major> --version <v>` after
+checking that no repo's `global.json` pins it. On Ubuntu, `update-ubuntu.sh`
+already prunes replaced patches in `~/.dotnet`.
 
 Each finding prints a two-way reconcile hint: how to **fix** the drift (rerun
 setup, install/uninstall) and, for unexpected apps, how to **adopt** it into
@@ -91,7 +79,7 @@ terminal, nothing is deleted.
 
 ```bash
 # Ubuntu (WSL or native): npm/npx and NuGet caches, JetBrains caches/ and index/
-# (never Local History), ~/.cache/{puppeteer,ms-playwright,pip,go-build,yarn}, uv,
+# (never Local History), ~/.cache/{puppeteer,pip,go-build,yarn}, mise's download cache, uv,
 # apt's .deb archive
 bash cleanup-ubuntu.sh
 bash cleanup-ubuntu.sh --docker   # also stopped containers, unused images, build cache (never volumes)
@@ -119,7 +107,6 @@ What does not come back by itself, even from the default run:
 
 | Item | What you lose |
 |---|---|
-| Playwright browsers (`~/.cache/ms-playwright`) | Run `npx playwright install` again in each repo that needs them |
 | Docker images no container uses (`--docker`) | Pull them again; images you built locally need rebuilding |
 | Stopped Docker containers (`--docker`) | Anything written inside the container, not to a volume |
 | Superseded Windows components | You can no longer roll back to them; installed updates stay uninstallable |
@@ -143,12 +130,12 @@ bash update-ubuntu.sh --pins      # asks first; --pins-yes to accept
 
 - **.NET** needs no flag: SDKs install side by side, so a plain
   `bash setup-ubuntu.sh` adds the pinned SDK and leaves the old one in place.
-- **Node** comes from mise (fnm on a Windows host that turned `InstallNode` on), and the pin is only its
+- **Node** comes from mise, and the pin is only its
   *default*, kept in `~/.config/mise/conf.d/node.toml`. A project's `.nvmrc` /
   `.node-version` wins inside that directory. A setup rerun leaves the default
   where it is and warns; `--pins` installs the pinned major and makes it the
-  default. npm globals live in `~/.local` (`%APPDATA%\npm` on Windows), shared by
-  every Node version, so they survive both.
+  default. npm globals live in `~/.local`, shared by every Node version, so they
+  survive both.
 - **kubectl** comes from mise, with the pin as a version prefix: `update-ubuntu.sh`
   keeps it on that minor's newest patch, and a new pin installs beside the old minor
   on the next `bash setup-ubuntu.sh` ([ADR 0005](adr/0005-tools-and-version-pins.md)).

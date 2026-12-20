@@ -40,17 +40,26 @@ scripts grew from about 6,000 to 8,900 lines, mostly from new tools.
   An exception needs a reason in its PR and a record here (that is how the native
   installers in [ADR 0007](0007-agent-tools-from-vendor-installers.md) got in).
   Existing tools are checked against the bar when they next need work, not in bulk.
+- **Migrations are temporary.** Moving machines off an older setup (another Node
+  manager, apt copies of tools that moved to mise) is done by asking, once. When the
+  known machines are past it, the migration and its leftover checks in the audit are
+  deleted. The rc-file migration is the exception: CI pins it with fixtures.
+- **The audit reads what setup would do, not how.** For anything setup decides at run
+  time (flags, `auto` settings, the environment) the audit asks setup
+  (`--detect-env`, `--expected-clis`, the `--render-*` flags) rather than re-deriving it.
 
 ## Alternatives considered
 
 - **A separate manifest of expected state:** two lists that drift apart.
+- **Keeping every migration forever:** each one costs setup and audit code on every
+  run, for machines that no longer exist.
 - **Re-reviewing every existing tool against the bar at once:** a large one-off,
   while the move to mise already removed most of their cost.
 
 ## Consequences
 
-- Setup must keep the parsed things literal (`npm install -g <pkg>`,
-  `ensure_dotnet_tool <pkg> <cmd>`). Renaming `$Config` keys or the package array
+- Setup must keep the parsed things literal (`ensure_dotnet_tool <pkg> <cmd>`, the
+  `APT_PACKAGES` array, `$Config` and `-Id`). Renaming `$Config` keys or the package array
   breaks the audit, so change both together.
 - The Windows scripts have no end-to-end CI. They are tested by running setup twice on
   a real machine.

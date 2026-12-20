@@ -206,8 +206,8 @@ function Clear-ComponentStore {
 }
 
 function Show-HibernationFile {
-  # Listed through its folder: Get-Item opens the file, which Windows PowerShell
-  # is refused unelevated.
+  # Listed through its folder: Get-Item opens the file, which can be refused
+  # unelevated.
   $hiber = Get-ChildItem -LiteralPath "$env:SystemDrive\" -Force -Filter hiberfil.sys -ErrorAction SilentlyContinue
   if (-not $hiber -or $hiber.Length -lt $Config.MinSizeMB * 1MB) { return }
   # Reported, not changed: it also turns off Fast Startup and hibernate, which is
@@ -268,12 +268,21 @@ function Invoke-CompactWsl {
   if (-not (Confirm-Step "Shut down WSL and compact?")) { return }
 
   # Rancher Desktop restarts its distro when WSL stops under it, so quit it first.
-  $rdctl = Get-Command rdctl -ErrorAction SilentlyContinue
-  if (-not $rdctl) {
-    $candidate = "$env:LOCALAPPDATA\Programs\Rancher Desktop\resources\resources\win32\bin\rdctl.exe"
-    if (Test-Path $candidate) { $rdctl = $candidate }
-  }
-  if ($rdctl -and (Get-Process "Rancher Desktop" -ErrorAction SilentlyContinue)) {
+  # rdctl is on PATH only in a shell started after Rancher Desktop's install; the
+  # machine-wide install (setup's) and the per-user one keep it in these places.
+  if (Get-Process "Rancher Desktop" -ErrorAction SilentlyContinue) {
+    $rdctlCmd = Get-Command rdctl -ErrorAction SilentlyContinue
+    $rdctl = if ($rdctlCmd) { $rdctlCmd.Source } else {
+      @(
+        (Join-Path $env:ProgramFiles "Rancher Desktop\resources\resources\win32\bin\rdctl.exe"),
+        (Join-Path $env:LOCALAPPDATA "Programs\Rancher Desktop\resources\resources\win32\bin\rdctl.exe")
+      ) | Where-Object { Test-Path $_ } | Select-Object -First 1
+    }
+    if (-not $rdctl) {
+      Write-Warning "Rancher Desktop is running and rdctl was not found — quit Rancher Desktop, then rerun with -Compact. Skipping compaction."
+      $script:failures += "Compact WSL (Rancher Desktop running)"
+      return
+    }
     Write-Host "→ Quitting Rancher Desktop" -ForegroundColor Cyan
     & $rdctl shutdown | Out-Null
   }
@@ -311,14 +320,21 @@ function Invoke-CompactDevDrive {
 
   # Tell the VHDX which blocks the file system no longer uses, so compact can drop them.
   Optimize-Volume -DriveLetter $letter -ReTrim -ErrorAction SilentlyContinue | Out-Null
-  Dismount-DiskImage -ImagePath $path | Out-Null
+  # Run from D:\code\devbox, this script's own working directory would hold the volume.
+  Push-Location $env:USERPROFILE
   try {
-    Invoke-CompactVhdx $path
-  } catch {
-    Write-Warning "Compacting the Dev Drive failed — $($_.Exception.Message)"
-    $script:failures += "Compact Dev Drive"
+    Dismount-DiskImage -ImagePath $path | Out-Null
+    try {
+      Invoke-CompactVhdx $path
+    } catch {
+      Write-Warning "Compacting the Dev Drive failed — $($_.Exception.Message)"
+      $script:failures += "Compact Dev Drive"
+    } finally {
+      Mount-DiskImage -ImagePath $path | Out-Null
+    }
   } finally {
-    Mount-DiskImage -ImagePath $path | Out-Null
+    # Back to D:, or left in the profile folder when D: did not come back.
+    Pop-Location -ErrorAction SilentlyContinue
   }
   if (Test-Path "$letter`:\") {
     Write-Host "  ✓ $letter`: attached again" -ForegroundColor Green

@@ -61,18 +61,12 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --skip-apt)          UPDATE_APT=false ;;
     --skip-mise-tools)   UPDATE_MISE_TOOLS=false ;;
-    # These tools come from mise now (ADR 0005); one flag covers them all.
-    --skip-starship|--skip-zoxide|--skip-delta|--skip-lazygit|--skip-stern|--skip-glow|--skip-yq|--skip-sops|--skip-yazi|--skip-atuin|--skip-k9s|--skip-kubectx|--skip-kubelogin)
-      echo "⚠ $1 is gone: that tool updates with mise now — use --skip-mise-tools" >&2 ;;
     --skip-aspire)       UPDATE_ASPIRE=false ;;
     --skip-opencode)     UPDATE_OPENCODE=false ;;
     --skip-t3-code)      UPDATE_T3_CODE=false ;;
     --skip-azd)          UPDATE_AZD=false ;;
     --skip-dotnet)       UPDATE_DOTNET=false ;;
     --skip-dotnet-tools) UPDATE_DOTNET_TOOLS=false ;;
-    # Node's patch updates come with the mise tools now (ADR 0005).
-    --skip-node)
-      echo "⚠ --skip-node is gone: Node updates with mise now — use --skip-mise-tools" >&2 ;;
     --pins)              UPDATE_PINS=true ;;
     --pins-yes)          UPDATE_PINS=true; PINS_ASSUME_YES=true ;;
     --skip-omz)          UPDATE_OMZ=false ;;
@@ -162,8 +156,7 @@ update_apt() {
 # `mise upgrade` moves every `latest` entry and keeps the replaced version until
 # mise's own auto-prune removes it a day later. Run from $HOME, so a project
 # mise.toml in the current directory doesn't join in; tools other global configs
-# list (your own ~/.config/mise/config.toml) are upgraded too. A machine still on
-# the hand-installed copies gets them moved by a setup-ubuntu.sh rerun.
+# list (your own ~/.config/mise/config.toml) are upgraded too.
 update_mise_tools() {
   local file="${XDG_CONFIG_HOME:-$HOME/.config}/mise/conf.d/devbox.toml" token="${GITHUB_TOKEN:-${GH_TOKEN:-}}"
   if ! ensure_command mise; then
@@ -171,7 +164,7 @@ update_mise_tools() {
     return
   fi
   if [[ ! -f "$file" ]]; then
-    echo "⚠ $file missing — run bash setup-ubuntu.sh to move the CLI tools to mise"
+    echo "⚠ $file missing — run bash setup-ubuntu.sh to install the CLI tools through mise"
     return
   fi
   activate_mise_shims   # gh, for the token
@@ -508,23 +501,13 @@ update_npm_globals() {
     echo "✓ npm not found, skipping"
     return
   fi
-  # Machines set up before fnm/mise installed globals with `sudo npm install -g`, so the global
-  # prefix is root-owned and a bare `npm update -g` dies with EACCES the moment an
-  # update is actually available. Only reach for sudo when the prefix really isn't
-  # ours — a user-level prefix (npm config set prefix ~/...) must update unelevated,
-  # or root would rewrite that tree's ownership out from under the user.
-  #
   # Not `npm update -g`: it rebuilds the ideal tree of every global, re-resolving each
   # transitive dependency against the registry even when nothing changed — minutes for
   # a global like sanity with ~1,100 of them. `npm outdated -g` answers the same
   # question in seconds; only the outdated packages are then reinstalled, at `wanted`,
   # which for a global is what `npm update -g` would move it to (latest, across majors).
   # npm outdated exits 1 whenever something is outdated, so its JSON is the result.
-  local prefix json rc=0 sudo_cmd=()
-  prefix="$(npm prefix -g 2>/dev/null || true)"
-  if [[ -n "$prefix" && ! -w "${prefix}/lib/node_modules" ]]; then
-    sudo_cmd=(sudo)
-  fi
+  local json rc=0
   json="$(npm outdated -g --json 2>/dev/null)" || rc=$?
   if (( rc > 1 )) || [[ "$json" != \{* ]]; then
     echo "⚠ npm outdated -g failed (exit $rc)" >&2
@@ -545,8 +528,8 @@ update_npm_globals() {
     echo "✓ global npm packages up to date"
     return
   fi
-  echo "→ Updating global npm packages${sudo_cmd:+ (root-owned prefix: $prefix)}: ${specs[*]}"
-  "${sudo_cmd[@]}" npm install -g "${specs[@]}"
+  echo "→ Updating global npm packages: ${specs[*]}"
+  npm install -g "${specs[@]}"
   echo "✓ global npm packages up to date"
 }
 

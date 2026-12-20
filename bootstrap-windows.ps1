@@ -163,6 +163,9 @@ function Ensure-DevDrive {
   $letter = $Spec.Letter.TrimEnd(":")
   if (Test-Path "$letter`:\") {
     Write-Host "$OK Drive $letter`: already exists - skipping Dev Drive creation" -ForegroundColor Green
+    # Still (re)register the boot task when the drive is ours: it may be missing,
+    # and without it D: is gone after the next reboot. Registering is idempotent.
+    if (Test-Path $Spec.VhdxPath) { Register-DevDriveAutoMount -VhdxPath $Spec.VhdxPath }
     return
   }
 

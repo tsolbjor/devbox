@@ -74,9 +74,9 @@ account instead of yours ([ADR 0009](adr/0009-windows-host.md)).
 | Category | What gets set up |
 |---|---|
 | Apps | PowerShell 7, VS Code, Git, Rancher Desktop, PowerToys, 1Password, 7-Zip |
-| Language toolchains | **None by default** — Node, .NET, Aspire and Functions Core Tools live in WSL, where the code builds ([ADR 0009](adr/0009-windows-host.md)). To build on the host anyway, set `InstallNode` (Node via fnm), `InstallAspire` or `InstallAzureFunctionsCoreTools` to `$true`. Turning one off never uninstalls it: the audit lists an existing install as an extra, with the uninstall command |
-| CLI tools | ripgrep, bat, fd, jq, yq, sops, git-delta, lazygit, glow, yazi, micro, GitHub CLI, 1Password CLI (`op`) — the same basics `setup-ubuntu.sh` installs, so pwsh matches the WSL shell |
-| Agentic CLIs | Claude Code (native install, self-updating), Codex (winget), OpenCode (`opencode` — no winget package, so setup downloads the native build into `~/.opencode\bin` and checks it against the npm registry's sha512; `update-windows.ps1` refreshes it), T3 Code desktop app (winget; a T3 CLI service that would lock its `~/.t3` is removed — for code in WSL select the distro under Settings → Sharing & access, see [ubuntu.md](ubuntu.md#t3-code-on-wsl)) |
+| Language toolchains | **None** — Node, .NET, Aspire and Functions Core Tools live in WSL, where the code builds ([ADR 0009](adr/0009-windows-host.md)). `InstallAspire` and `InstallAzureFunctionsCoreTools` add those two from winget if you build on the host; Node you install yourself. Setup never uninstalls: the audit lists an existing install as an extra, with the uninstall command |
+| CLI tools | ripgrep, bat, fd, jq, yq, sops, git-delta, lazygit, GitHub CLI, 1Password CLI (`op`) — the everyday basics of the WSL shell, so pwsh feels the same. `EDITOR`, `VISUAL` and Git's editor are VS Code (`code --wait`) |
+| Agentic CLIs | Claude Code (native install, self-updating), Codex (winget), T3 Code desktop app (winget; a T3 CLI service that would lock its `~/.t3` is removed — for code in WSL select the distro under Settings → Sharing & access, see [ubuntu.md](ubuntu.md#t3-code-on-wsl)) |
 | Fonts | JetBrains Mono Nerd Font (from its release zip; Cascadia Code ships with Windows). Starship's icons need it; setup makes it Windows Terminal's font (below) |
 | Cloud CLIs | Azure CLI (extensions in one shared `AZURE_EXTENSION_DIR`), Azure Developer CLI (`azd`, signing in through az), kubelogin (Entra auth for AKS), k9s, kubectx, kubens, stern — add AWS CLI / Google Cloud SDK via `CloudCLIs`. kubectl and helm come with Rancher Desktop |
 | Per-folder env | mise, activated in the pwsh 7 profile: a client's `KUBECONFIG` and `AZURE_CONFIG_DIR` per folder (below) |
@@ -87,7 +87,7 @@ account instead of yours ([ADR 0009](adr/0009-windows-host.md)).
 | PowerShell prompt | Starship (nerd-font-symbols preset) for pwsh 7, in a guarded `devbox: starship` profile block (a missing starship never breaks the shell) |
 | PowerShell UX | fzf + PSFzf (Ctrl+T / Ctrl+R), PSReadLine predictive IntelliSense (ListView) |
 | Package caches | npm + NuGet caches relocated onto the `D:` Dev Drive (per-user env vars) |
-| System | Long path support, OpenSSH Agent, Windows `sudo` (enabled when off), Defender exclusion for every registered WSL distro's vhdx folder and Rancher Desktop's data |
+| System | Long path support, Windows `sudo` (enabled when off), Defender exclusion for every registered WSL distro's vhdx folder and Rancher Desktop's data |
 | Git | identity (auto-detected from the Entra user unless already set), autocrlf, defaultBranch, pull.rebase, push.autoSetupRemote, delta as the diff pager |
 
 Keyboard shortcuts and how-tos for Windows Terminal, Starship and the CLI tools are in the

@@ -8,9 +8,9 @@
 # adopt it into setup, so the report doubles as a setup-update worklist.
 #
 # "Expected" state comes straight out of setup-ubuntu.sh — the APT_PACKAGES array
-# and ensure_pkg / ensure_command calls are parsed, and the generated shell config
-# is rendered by `setup-ubuntu.sh --render-rc` — so this audit can never drift
-# from setup itself.
+# and ensure_pkg calls are parsed, the CLIs come from `setup-ubuntu.sh
+# --expected-clis`, and the generated files from its --render-* options — so this
+# audit can never drift from setup itself.
 #
 # Not -e: the audit probes with commands that routinely exit non-zero.
 set -uo pipefail
@@ -24,14 +24,11 @@ SETUP="${SETUP:-$SCRIPT_DIR/setup-ubuntu.sh}"
 CHECK_CLIS="${CHECK_CLIS:-true}"        # expected CLIs present?
 CHECK_CONFIG="${CHECK_CONFIG:-true}"    # rc blocks, starship.toml, wsl.conf, git, shell
 CHECK_EXTRAS="${CHECK_EXTRAS:-true}"    # snap / pipx / npm / dotnet globals not in setup
-CHECK_SERVICES="${CHECK_SERVICES:-true}" # systemd running-state + startup inventory (enabled units, crontab)
+CHECK_SERVICES="${CHECK_SERVICES:-true}" # systemd running-state
 CHECK_DOCKER="${CHECK_DOCKER:-true}"    # on WSL: Rancher Desktop is the intended engine — flag shadow apt/snap engines
 CHECK_PINS="${CHECK_PINS:-true}"        # installed major versions vs the version pins in setup-ubuntu.sh
 APT_EXTRAS=false                        # --apt-extras: list manual apt pkgs not in setup (noisy: includes base)
 LOCAL_BIN=false                         # --local-bin: list /usr/local/bin binaries not in setup
-
-# ensure_command names that are interop/optional, not things setup installs on Linux
-CMD_DENYLIST="whoami powershell docker batcat fdfind ncu"
 
 # Extras installed on purpose that are not part of the dev environment. Listing one
 # here stops it being reported — the third answer the remove/adopt hint has no room
@@ -45,7 +42,6 @@ IGNORE_DOTNET="${IGNORE_DOTNET:-microsoft.powerapps.cli.tool}"   # pac — clien
 IGNORE_PATTERNS="${IGNORE_PATTERNS:-}"
 
 # Keep in step with setup-ubuntu.sh.
-FNM_DIR="${FNM_DIR:-$HOME/.local/share/fnm}"   # where earlier setups put fnm
 NPM_GLOBAL_PREFIX="${NPM_GLOBAL_PREFIX:-$HOME/.local}"
 DOTNET_INSTALL_DIR="${DOTNET_INSTALL_DIR:-$HOME/.dotnet}"
 
@@ -93,6 +89,14 @@ report_drift() {
 DEVBOX_ENV="$(bash "$SETUP" --detect-env)" || exit 1
 on_wsl() { [[ "$DEVBOX_ENV" == "wsl" ]]; }
 
+# A setup PARAMETER as setup itself reads it: the environment first, then the
+# default in setup-ubuntu.sh's `NAME="${NAME:-default}"` line.
+setup_param() {
+  local name="$1"
+  if [[ -n "${!name:-}" ]]; then printf '%s\n' "${!name}"; return; fi
+  sed -nE "s/^${name}=\"\\\$\{${name}:-([^}]*)\}\".*/\1/p" "$SETUP" | head -1
+}
+
 if on_wsl; then echo "devbox drift audit (Ubuntu on WSL)"; else echo "devbox drift audit (native Ubuntu)"; fi
 echo "Comparing this machine against $(basename "$SETUP") + update-ubuntu.sh"
 
@@ -103,22 +107,11 @@ mapfile -t EXPECTED_APT < <(
   } | sort -u
 )
 
-# On WSL, `t3` is not expected: the Windows T3 Code desktop app runs its own
-# server in the distro (INSTALL_T3_CODE=auto → native only; ADR 0007). The
-# "T3 Code" section below reports a CLI install left there instead.
-cmd_denylist="$CMD_DENYLIST"
-on_wsl && cmd_denylist="$cmd_denylist t3"
-mapfile -t EXPECTED_CMDS < <(
-  grep -oE 'ensure_command [a-z0-9_-]+' "$SETUP" | awk '{print $2}' | sort -u \
-    | grep -vwE "$(echo "$cmd_denylist" | tr ' ' '|')"
-)
-
-# binaries setup drops into /usr/local/bin (two tar patterns: plain and strip-components)
-mapfile -t EXPECTED_LOCALBIN < <(
-  { grep -oE '\-C /usr/local/bin [a-z0-9-]+' "$SETUP" | awk '{print $3}'
-    grep -oE '/usr/local/bin "[a-z0-9-]+/[a-z0-9-]+"' "$SETUP" | sed -E 's|.*/([a-z0-9-]+)"$|\1|'
-  } | sort -u
-)
+# The CLIs outside mise that setup provides here, with every INSTALL_* flag and
+# `auto` resolved for this environment by setup itself. The mise tools are
+# checked in their own section.
+expected_clis="$(bash "$SETUP" --expected-clis 2>/dev/null)" || expected_clis=""
+mapfile -t EXPECTED_CMDS < <(grep . <<<"$expected_clis")
 
 in_list() { local needle="$1"; shift; local x; for x in "$@"; do [[ "$x" == "$needle" ]] && return 0; done; return 1; }
 
@@ -138,6 +131,10 @@ skip_ignored() { ignored=$((ignored + 1)); return 0; }
 if [[ "$CHECK_CLIS" == "true" ]]; then
   section "CLIs"
   missing=0
+  if [[ ${#EXPECTED_CMDS[@]} -eq 0 ]]; then
+    report_warn "setup-ubuntu.sh --expected-clis listed nothing — CLIs not checked."
+    missing=-1
+  fi
   for cmd in "${EXPECTED_CMDS[@]}"; do
     if ! command -v "$cmd" >/dev/null 2>&1; then
       report_drift "Missing CLI: $cmd" "fix: bash setup-ubuntu.sh"
@@ -164,7 +161,7 @@ if [[ "$CHECK_CLIS" == "true" ]]; then
   else
     mise_ok=true
     if [[ ! -f "$MISE_TOOLS_FILE" ]]; then
-      report_drift "$MISE_TOOLS_FILE missing — the CLI tools still come from the hand-written installers." "fix: bash setup-ubuntu.sh"
+      report_drift "$MISE_TOOLS_FILE missing." "fix: bash setup-ubuntu.sh"
       mise_ok=false
     elif ! cmp -s <(printf '%s\n' "$mise_expected") "$MISE_TOOLS_FILE"; then
       report_drift "$MISE_TOOLS_FILE differs from what setup-ubuntu.sh generates (edited, or setup changed since)." \
@@ -186,21 +183,9 @@ if [[ "$CHECK_CLIS" == "true" ]]; then
       want=$(cd "$HOME" && mise which "$bin" 2>/dev/null || true)
       [[ -n "$want" && "$got" == "$want" ]] && continue
       report_drift "$bin on PATH is $got, not mise's${want:+ ($want)}." \
-        "fix: bash setup-ubuntu.sh   (removes the copies earlier setups wrote; remove any other yourself)"
+        "fix: remove that copy, or put mise's shims ahead of it on PATH"
       mise_ok=false
     done
-    # The apt packages and sources earlier setups used for these tools, parsed out
-    # of setup's LEGACY_APT_TOOLS: once mise provides the tool, setup removes them.
-    while IFS='|' read -r pkg bin files; do
-      [[ -n "$pkg" ]] || continue
-      in_list "$bin" "${mise_bins[@]}" || continue
-      left=""
-      [[ "$(dpkg-query -W -f='${Status}' "$pkg" 2>/dev/null)" == "install ok installed" ]] && left="the apt package"
-      for f in $files; do [[ -e "$f" ]] && left="${left:+$left, }$f"; done
-      [[ -n "$left" ]] || continue
-      report_drift "$bin: $left still installed beside mise's" "fix: bash setup-ubuntu.sh   (purges the package, removes its apt source)"
-      mise_ok=false
-    done < <(sed -n '/^LEGACY_APT_TOOLS=(/,/^)/p' "$SETUP" | grep -oE '"[^"]+"' | tr -d '"')
     [[ "$mise_ok" == "true" ]] && report_ok "${#mise_bins[@]} CLI tools from mise, as setup-ubuntu.sh lists them."
     mise_outdated=$(cd "$HOME" && mise outdated --json 2>/dev/null \
       | jq -r --arg f "$MISE_TOOLS_FILE" 'to_entries[] | select(.value.source.path == $f) | "\(.key) \(.value.current) → \(.value.latest)"' 2>/dev/null || true)
@@ -208,18 +193,6 @@ if [[ "$CHECK_CLIS" == "true" ]]; then
       while IFS= read -r line; do report_info "newer release: $line"; done <<<"$mise_outdated"
       report_info "bash update-ubuntu.sh moves them (mise upgrade)."
     fi
-  fi
-fi
-
-# ---------- T3 Code (WSL) ----------
-# Same markers migrate_wsl_t3_cli in setup-ubuntu.sh looks for.
-if [[ "$CHECK_CLIS" == "true" ]] && on_wsl; then
-  section "T3 Code"
-  if [[ -e "$HOME/.local/bin/t3" ]] || systemctl --user cat t3code.service >/dev/null 2>&1; then
-    report_drift "T3 Code CLI installed in WSL — the Windows desktop app runs its own server here and competes with it for ~/.t3" \
-      "fix: bash setup-ubuntu.sh   (offers 't3 uninstall'; threads in ~/.t3/userdata are kept; MIGRATE_WSL_T3_CODE=yes to skip the prompt)"
-  else
-    report_ok "No T3 Code CLI in WSL — select this distro in the desktop app under Settings → Sharing & access."
   fi
 fi
 
@@ -360,7 +333,9 @@ if [[ "$CHECK_CONFIG" == "true" ]]; then
 
   # git global config keys setup manages
   if command -v git >/dev/null 2>&1; then
-    for key in user.name user.email init.defaultBranch pull.rebase push.autoSetupRemote core.pager; do
+    git_keys=(user.name user.email init.defaultBranch pull.rebase push.autoSetupRemote)
+    [[ "$(setup_param INSTALL_DELTA)" == "true" ]] && git_keys+=(core.pager)
+    for key in "${git_keys[@]}"; do
       if [[ -z "$(git config --global --get "$key" 2>/dev/null)" ]]; then
         report_drift "git config --global $key is unset." "fix: bash setup-ubuntu.sh"
       fi
@@ -369,7 +344,8 @@ if [[ "$CHECK_CONFIG" == "true" ]]; then
     # checked only where setup would have wired it: on WSL, with Git for Windows present.
     # The path comes from setup (--find-gcm): Git for Windows moves it between toolchain folders.
     gcm="$(bash "$SETUP" --find-gcm)"
-    if on_wsl && grep -qE '^USE_WINDOWS_GCM="\$\{USE_WINDOWS_GCM:-(auto|true)\}"' "$SETUP" && [[ -n "$gcm" ]]; then
+    use_gcm="$(setup_param USE_WINDOWS_GCM)"
+    if on_wsl && [[ "$use_gcm" == "auto" || "$use_gcm" == "true" ]] && [[ -n "$gcm" ]]; then
       helper=$(git config --global --get credential.helper 2>/dev/null)
       # Either spelling runs GCM through the shell: setup's escaped form or the quoted !"…" form.
       if [[ "$helper" != "${gcm// /\\ }" && "$helper" != "!\"$gcm\"" ]]; then
@@ -379,11 +355,11 @@ if [[ "$CHECK_CONFIG" == "true" ]]; then
     fi
   fi
 
-  # Commit signing (ADR 0008): the key itself in user.signingkey (key::, so a dev
-  # container's forwarded agent can sign too), and an agent to sign through. Off by
-  # default (ADR 0008): checked when GIT_SIGN_COMMITS is true in the environment or
-  # as setup's default, the same way setup itself reads it.
-  sign_commits="${GIT_SIGN_COMMITS:-$(sed -nE 's/^GIT_SIGN_COMMITS="\$\{GIT_SIGN_COMMITS:-([a-z]+)\}".*/\1/p' "$SETUP")}"
+  # Commit signing (ADR 0008): off by default; checked when GIT_SIGN_COMMITS is true
+  # in the environment or as setup's default, the same way setup itself reads it.
+  # user.signingkey holds the key itself (key::), so a dev container's forwarded
+  # agent can sign too.
+  sign_commits="$(setup_param GIT_SIGN_COMMITS)"
   if command -v git >/dev/null 2>&1 && [[ "$sign_commits" != "true" ]]; then
     # Earlier setups turned signing on; setup leaves that in place rather than undo it.
     if [[ "$(git config --global --get commit.gpgsign 2>/dev/null)" == "true" ]]; then
@@ -401,36 +377,14 @@ if [[ "$CHECK_CONFIG" == "true" ]]; then
         report_drift "git user.signingkey is '${have_sk:-unset}', not the key itself (key::…) — signing fails in a dev container, where that path does not exist" \
           "fix: bash setup-ubuntu.sh"
       fi
-      # The wrapper that finds the agent for programs that skip the rc (the T3 Code
-      # server and its agents), and the include file that points git at it.
-      for gen in ssh-sign gitconfig; do
-        if [[ "$(cat "$HOME/.config/devbox/$gen" 2>/dev/null)" != "$(bash "$SETUP" --render-$gen 2>/dev/null)" ]]; then
-          report_drift "~/.config/devbox/$gen missing or not what setup-ubuntu.sh generates — commits from tools started outside a shell (T3 Code) may fail to sign" \
-            "fix: bash setup-ubuntu.sh"
-        fi
-      done
-      if [[ $'\n'"$(git config --global --get-all include.path 2>/dev/null)"$'\n' != *$'\n'"$HOME/.config/devbox/gitconfig"$'\n'* ]]; then
-        report_drift "~/.gitconfig does not include ~/.config/devbox/gitconfig (git's signing wrapper)" "fix: bash setup-ubuntu.sh"
-      fi
       if [[ "$(git config --global --get commit.gpgsign 2>/dev/null)" != "true" ]]; then
         report_drift "git commit.gpgsign is not true — commits go out unsigned." "fix: bash setup-ubuntu.sh"
-      fi
-      agent_sock="${SSH_AUTH_SOCK:-${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/devbox-ssh-agent.socket}"
-      agent_keys=$(SSH_AUTH_SOCK="$agent_sock" ssh-add -L 2>/dev/null) && agent_rc=0 || agent_rc=$?
-      if (( agent_rc == 2 )); then
-        report_drift "No ssh-agent answers at $agent_sock — signed commits fail." \
-          "fix: bash setup-ubuntu.sh   (starts devbox-ssh-agent.service; needs systemd in WSL)"
-      elif ! grep -qF "$(awk '{print $2}' "$ssh_key.pub")" <<<"$agent_keys"; then
-        report_info "The signing key is not loaded in the agent: run ssh-add once per sign-in, or the next signed commit fails."
-      fi
-      if ssh-keygen -y -P "" -f "$ssh_key" >/dev/null 2>&1; then
-        report_info "$ssh_key has no passphrase — bash setup-ubuntu.sh offers to add one (or: ssh-keygen -p -f $ssh_key)."
       fi
     fi
   fi
 
   # azd signs in through az, so it follows the folder's AZURE_CONFIG_DIR like az does.
-  if grep -qE '^AZD_USE_AZ_CLI_AUTH="\$\{AZD_USE_AZ_CLI_AUTH:-true\}"' "$SETUP" && command -v azd >/dev/null 2>&1; then
+  if [[ "$(setup_param AZD_USE_AZ_CLI_AUTH)" == "true" ]] && command -v azd >/dev/null 2>&1; then
     azd_cli_auth=$(azd config get auth.useAzCliAuth 2>/dev/null | tr -d '"[:space:]' || true)
     if [[ "$azd_cli_auth" != "true" ]]; then
       report_drift "azd keeps a login of its own (auth.useAzCliAuth is '${azd_cli_auth:-unset}'), so it ignores the folder's AZURE_CONFIG_DIR." \
@@ -467,7 +421,7 @@ if [[ "$CHECK_EXTRAS" == "true" ]]; then
 
   # npm globals vs expected (npm install -g <name>)
   if command -v npm >/dev/null 2>&1; then
-    mapfile -t EXPECTED_NPM < <(grep -oE 'npm install -g [@a-z0-9._/-]+' "$SETUP" update-ubuntu.sh 2>/dev/null | awk '{print $4}' | sort -u)
+    mapfile -t EXPECTED_NPM < <(grep -oE 'npm install -g [@a-z0-9._/-]+' "$SETUP" | awk '{print $4}' | sort -u)
     while read -r pkg; do
       # npm and corepack ship bundled with Node — not "extra" installs
       [[ -z "$pkg" || "$pkg" == "npm" || "$pkg" == "corepack" ]] && continue
@@ -496,7 +450,7 @@ fi
 
 # ---------- startup & services ----------
 if [[ "$CHECK_SERVICES" == "true" ]]; then
-  section "Startup & services"
+  section "Services"
 
   if command -v systemctl >/dev/null 2>&1; then
     # systemd expected up when WSL_ENABLE_SYSTEMD (default). is-system-running prints
@@ -509,36 +463,8 @@ if [[ "$CHECK_SERVICES" == "true" ]]; then
                 else report_warn "systemd not managing this session."; fi ;;
       *)        report_warn "systemd state: $state." ;;
     esac
-
-    # Inventory (informational — not counted as drift): units enabled AGAINST their
-    # vendor preset, i.e. someone turned them on by hand. Baseline enabled-by-preset
-    # units are skipped so the list stays high-signal.
-    echo "  startup inventory (informational — review, adopt into setup, or disable):"
-    while read -r unit unit_state preset _; do
-      [[ -z "$unit" ]] && continue
-      # newer systemd prints a PRESET column; flag enabled-but-preset-disabled
-      if [[ "$unit_state" == "enabled" && "$preset" == "disabled" ]]; then
-        report_info "manually enabled unit: $unit"
-      fi
-    done < <(systemctl list-unit-files --type=service --state=enabled --no-legend --no-pager 2>/dev/null)
-
-    # user-scoped systemd units enabled against preset (baseline sockets skipped)
-    while read -r unit unit_state preset _; do
-      [[ -z "$unit" ]] && continue
-      if [[ "$unit_state" == "enabled" && "$preset" == "disabled" ]]; then
-        report_info "user unit manually enabled: $unit"
-      fi
-    done < <(systemctl --user list-unit-files --state=enabled --no-legend --no-pager 2>/dev/null)
   else
     report_warn "systemctl not available — skipping service checks."
-  fi
-
-  # user crontab (high-signal; usually empty)
-  if command -v crontab >/dev/null 2>&1; then
-    while read -r line; do
-      [[ -z "$line" || "$line" == \#* ]] && continue
-      report_info "crontab: $line"
-    done < <(crontab -l 2>/dev/null)
   fi
 fi
 
@@ -585,7 +511,8 @@ elif [[ "$CHECK_DOCKER" == "true" ]]; then
 
   # CLI wired to Rancher, and which daemon actually answers?
   if command -v docker >/dev/null 2>&1; then
-    docker_path=$(command -v docker)
+    # Resolved: the WSL integration links /usr/local/bin/docker to Rancher's copy.
+    docker_path=$(readlink -f "$(command -v docker)")
     case "$docker_path" in
       *[Rr]ancher*) report_ok "docker CLI is Rancher's ($docker_path)." ;;
       *) report_drift "docker CLI is not Rancher's: $docker_path" \
@@ -612,10 +539,9 @@ if [[ "$LOCAL_BIN" == "true" ]]; then
   for bin in /usr/local/bin/*; do
     [[ -f "$bin" || -L "$bin" ]] || continue
     name=$(basename "$bin")
-    # expected if setup drops it here, or if it's any CLI setup otherwise manages
-    in_list "$name" "${EXPECTED_LOCALBIN[@]:-}" && continue
+    # expected if it's any CLI setup manages (azd's installer links itself here)
     in_list "$name" "${EXPECTED_CMDS[@]:-}" && continue
-    report_drift "Extra binary: /usr/local/bin/$name" "remove: sudo rm /usr/local/bin/$name" "adopt: add an ensure_* installer to setup-ubuntu.sh"
+    report_drift "Extra binary: /usr/local/bin/$name" "remove: sudo rm /usr/local/bin/$name" "adopt: add it to MISE_TOOL_SPECS in setup-ubuntu.sh"
   done
 fi
 
@@ -629,11 +555,10 @@ if [[ "$APT_EXTRAS" == "true" ]]; then
 fi
 
 # ---------- version pins ----------
-# The three pins in setup-ubuntu.sh track upstream support windows, but every
-# ensure_* that uses them short-circuits on "command already present" — so bumping
-# a pin provisions a NEW machine correctly and silently does nothing to this one.
-# Nothing else would ever tell you, hence this section. Read-only, like the rest:
-# `update-ubuntu.sh --pins` is what actually performs the upgrade.
+# The three pins in setup-ubuntu.sh track upstream support windows. A new .NET or
+# kubectl pin installs beside the old one on the next setup rerun; Node's default
+# moves only with `update-ubuntu.sh --pins`, since it changes every shell. This
+# section shows which of them this machine is behind on.
 if [[ "$CHECK_PINS" == "true" ]]; then
   section "Version pins"
 
@@ -662,6 +587,7 @@ if [[ "$CHECK_PINS" == "true" ]]; then
   # Only a kubectl inside the distro counts: on WSL, Rancher Desktop's Windows
   # copy under /mnt/c is on PATH as well, and setup used to skip on it (B5).
   kubectl_bin=$(type -aP kubectl 2>/dev/null | grep -v '^/mnt/' | head -1 || true)
+  [[ "$(setup_param INSTALL_KUBECTL)" == "true" ]] || want_kubectl=""
   if [[ -n "$want_kubectl" && -z "$kubectl_bin" ]]; then
     if command -v kubectl >/dev/null 2>&1; then
       report_drift "kubectl: only a Windows copy on PATH ($(command -v kubectl)), none in the distro" \
@@ -670,7 +596,8 @@ if [[ "$CHECK_PINS" == "true" ]]; then
       report_drift "kubectl not installed" "fix: bash setup-ubuntu.sh"
     fi
   elif [[ -n "$want_kubectl" ]]; then
-    have=$("$kubectl_bin" version --client 2>/dev/null | grep -oE 'v[0-9]+\.[0-9]+' | head -1)
+    # From $HOME, as for node: a client folder's mise.toml may pin its own kubectl.
+    have=$(cd "$HOME" && "$kubectl_bin" version --client 2>/dev/null | grep -oE 'v[0-9]+\.[0-9]+' | head -1)
     [[ "$have" == "$want_kubectl" ]] \
       && report_ok "kubectl ${want_kubectl} installed." \
       || report_drift "kubectl: pinned ${want_kubectl}, installed ${have:-unknown}" \
@@ -686,7 +613,7 @@ if [[ "$CHECK_PINS" == "true" ]]; then
       [[ "$have" == "$want_node" ]] \
         && report_ok "node ${want_node}.x is the default (${node_default:-not installed})." \
         || pin_drift "node (default, $NODE_DEFAULT_FILE)" "${want_node}" "${have:-unset}"
-    elif grep -q '^INSTALL_NODE="${INSTALL_NODE:-true}"' "$SETUP"; then
+    elif [[ "$(setup_param INSTALL_NODE)" == "true" ]]; then
       report_drift "No default Node ($NODE_DEFAULT_FILE missing) — setup provides Node through mise" "fix: bash setup-ubuntu.sh"
     fi
   fi
@@ -694,52 +621,12 @@ fi
 
 # ---------- node toolchain ----------
 # Setup provides Node through mise, with npm globals in one prefix shared by every
-# Node version. Anything else providing node — fnm, the apt package, NodeSource, nvm,
-# a root-owned global prefix from before — is either shadowed by mise or shadowing it,
-# and never updated either way. The `node` that wins PATH can look fine while an
-# off-pin copy sits behind it, reachable as `nodejs`, /usr/bin/node, or from any
-# shell that skipped the rc block, so each is checked on its own.
+# Node version. Any other node on PATH is either shadowed by mise or shadowing it,
+# and never updated either way.
 if [[ "$CHECK_CONFIG" == "true" && -f "$NODE_DEFAULT_FILE" ]]; then
   section "Node toolchain (mise)"
   node_clean=true
 
-  if [[ -d "$FNM_DIR" ]]; then
-    node_clean=false
-    report_drift "fnm and its Node versions are still in $FNM_DIR (unused: mise provides Node)" \
-      "fix: bash setup-ubuntu.sh   (removes it)" "or:  rm -rf $FNM_DIR"
-  fi
-
-  apt_node=$(dpkg-query -W -f='${db:Status-Status} ${Version}' nodejs 2>/dev/null || true)
-  if [[ "$apt_node" == installed\ * ]]; then
-    node_clean=false
-    report_drift "apt nodejs ${apt_node#installed } installed alongside mise's Node" \
-"fix: bash setup-ubuntu.sh   (offers to migrate it; MIGRATE_LEGACY_NODE=yes to skip the prompt)" \
-      "or:  sudo apt-get purge nodejs npm && sudo apt-get autoremove"
-  fi
-  if [[ -f /etc/apt/sources.list.d/nodesource.list ]]; then
-    node_clean=false
-    report_drift "NodeSource apt repo still configured" \
-"fix: bash setup-ubuntu.sh   (offers to migrate it; MIGRATE_LEGACY_NODE=yes to skip the prompt)" \
-      "or:  sudo rm /etc/apt/sources.list.d/nodesource.list /etc/apt/keyrings/nodesource.gpg"
-  fi
-  for rc in "$HOME/.bashrc" "$HOME/.zshrc"; do
-    if [[ -f "$rc" ]] && grep -q 'NVM_DIR' "$rc"; then
-      node_clean=false
-      report_drift "$(basename "$rc") still loads nvm (slows startup; mise supersedes it)" \
-"fix: bash setup-ubuntu.sh   (offers to migrate it; MIGRATE_LEGACY_NODE=yes to skip the prompt)" \
-        "or:  remove the NVM_DIR lines from $rc, then rm -rf ~/.nvm"
-    fi
-  done
-  for dir in /usr/local/lib/node_modules /usr/lib/node_modules; do
-    [[ "$dir" == "$NPM_GLOBAL_PREFIX/lib/node_modules" ]] && continue
-    leftovers=$(find "$dir" -mindepth 1 -maxdepth 1 ! -name npm ! -name corepack -printf '%f ' 2>/dev/null)
-    if [[ -n "$leftovers" ]]; then
-      node_clean=false
-      report_drift "npm globals left in old root-owned prefix $dir: $leftovers" \
-"fix: bash setup-ubuntu.sh   (offers to reinstall them under mise's Node and remove these; MIGRATE_LEGACY_NODE=yes to skip the prompt)" \
-        "or:  sudo rm -rf $dir/<pkg> plus its link in ${dir%/lib/node_modules}/bin"
-    fi
-  done
   if command -v npm >/dev/null 2>&1; then
     npm_prefix=$(npm prefix -g 2>/dev/null)
     if [[ "$npm_prefix" != "$NPM_GLOBAL_PREFIX" ]]; then
@@ -764,11 +651,9 @@ fi
 
 # ---------- .NET toolchain ----------
 # Setup installs .NET with dotnet-install.sh into DOTNET_INSTALL_DIR, because
-# Ubuntu's apt feed only ever ships the 1xx feature band. An apt SDK left beside it
-# is shadowed in a devbox shell but is still what /usr/bin/dotnet — and any shell
-# that skipped the rc file — runs, stuck on 1xx; so it is drift even when the
-# `dotnet` on PATH looks right.
-if [[ "$CHECK_CONFIG" == "true" ]] && grep -q '^INSTALL_DOTNET="${INSTALL_DOTNET:-true}"' "$SETUP"; then
+# Ubuntu's apt feed only ever ships the 1xx feature band. Another dotnet on PATH
+# is what any shell that skipped the rc file runs.
+if [[ "$CHECK_CONFIG" == "true" && "$(setup_param INSTALL_DOTNET)" == "true" ]]; then
   section ".NET toolchain ($DOTNET_INSTALL_DIR)"
   dotnet_clean=true
 
@@ -776,15 +661,6 @@ if [[ "$CHECK_CONFIG" == "true" ]] && grep -q '^INSTALL_DOTNET="${INSTALL_DOTNET
     dotnet_clean=false
     report_drift "no .NET in $DOTNET_INSTALL_DIR — setup installs it there (newest feature band)" "fix: bash setup-ubuntu.sh"
   fi
-  apt_dotnet=$(dpkg-query -W -f='${db:Status-Status} ${Package}\n' 2>/dev/null \
-    | awk '$1 == "installed" && $2 ~ /^(dotnet-|aspnetcore-|netstandard-targeting-pack)/ {print $2}' | paste -sd' ' -)
-  if [[ -n "$apt_dotnet" ]]; then
-    dotnet_clean=false
-    report_drift "apt .NET installed alongside $DOTNET_INSTALL_DIR (1xx feature band only): $apt_dotnet" \
-      "fix: bash setup-ubuntu.sh   (reinstalls its SDKs in $DOTNET_INSTALL_DIR, then offers to purge; MIGRATE_APT_DOTNET=yes to skip the prompt)" \
-      "or:  sudo apt-get purge $apt_dotnet && sudo apt-get autoremove"
-  fi
-
   # Several dotnet installs on PATH: which one runs depends on rc load order. As
   # for node: Windows copies under /mnt/ are interop and ignored, and the resolved
   # path dedupes usrmerge's /bin vs /usr/bin.

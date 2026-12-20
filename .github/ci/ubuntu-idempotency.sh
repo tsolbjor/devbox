@@ -58,7 +58,6 @@ as_user() {
     GITHUB_TOKEN="${GITHUB_TOKEN:-}" \
     DEVBOX_ENV="$DEVBOX_ENV" \
     GIT_NAME="CI Runner" GIT_EMAIL="ci@example.com" \
-    MIGRATE_LEGACY_NODE=no \
     bash -lc "cd '$REPO' && $1"
 }
 

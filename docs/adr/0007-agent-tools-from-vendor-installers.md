@@ -23,25 +23,22 @@ These three don't fit winget, apt or npm well:
 ## Decision
 
 - **Claude Code:** Anthropic's installer (`claude.ai/install.sh` / `install.ps1`) on both
-  platforms. `ensure_claude_code` / `Ensure-ClaudeCode` remove an earlier npm or winget
-  copy. No update step: it updates itself. The Windows audit flags a non-native
-  `claude.exe` that wins the PATH race.
-- **OpenCode:** upstream's own directory, `~/.opencode/bin`, so OpenCode's updater and a
-  manual install replace the same file.
-  - Ubuntu: the upstream installer with `--no-modify-path`, plus a `~/.local/bin` shim.
-    `update_opencode` reruns it when opencode.ai reports a newer version.
-  - Windows: `Install-OpenCodeRelease` reads the same endpoint, downloads the platform
-    tarball from the npm registry, checks its sha512 against `dist.integrity`, and puts
-    the directory on the user PATH. `update-windows.ps1` carries a copy for
-    `Update-OpenCode`.
+  platforms. `Ensure-ClaudeCode` removes an earlier winget copy, and the Windows audit
+  reports one as superseded. No update step: it updates itself.
+- **OpenCode, on Ubuntu only:** the upstream installer with `--no-modify-path` into
+  upstream's own `~/.opencode/bin`, plus a `~/.local/bin` shim, so OpenCode's updater and
+  a manual install replace the same file. `update_opencode` reruns it when opencode.ai
+  reports a newer version. Windows doesn't install it: the code lives in WSL
+  ([ADR 0009](0009-windows-host.md)), and the Windows install needed a hand-written
+  downloader kept in both setup and update. An existing `~\.opencode` is left alone.
 - **T3 Code:**
   - Windows: the desktop app (winget `T3Tools.T3Code`) is the only install.
     `Remove-T3CliService` uninstalls a CLI service whose scheduled task holds `~/.t3`
     (`userdata` is kept). The audit reports one.
   - WSL: no `t3`. `INSTALL_T3_CODE=auto` installs the CLI on native Ubuntu only
-    ([ADR 0003](0003-detect-wsl-vs-native.md)). `migrate_wsl_t3_cli` offers
-    `t3 uninstall` for a CLI an earlier setup left (`MIGRATE_WSL_T3_CODE`). Selecting
-    the distro in the app is a manual step, once per machine.
+    ([ADR 0003](0003-detect-wsl-vs-native.md)). A CLI an earlier setup left there is
+    removed by hand with `t3 uninstall`. Selecting the distro in the app is a manual
+    step, once per machine.
   - Native: `ensure_t3_code`; `update-ubuntu.sh` runs `t3 update` and prunes the
     replaced version.
 - **Codex** stays an ordinary package: winget `OpenAI.Codex` on Windows, an npm global
@@ -59,8 +56,6 @@ These three don't fit winget, apt or npm well:
 ## Consequences
 
 - These are the exceptions to [ADR 0002](0002-idempotent-scripts-and-parsed-audits.md)'s
-  bar: OpenCode keeps a hand-written update step on each platform, and
-  `Install-OpenCodeRelease` exists twice on Windows. If the opencode.ai endpoint or the
-  `@opencode/cli-<target>` naming changes, the install fails loudly.
-- T3's leftover markers (the Windows scheduled task, the WSL launcher and unit) are
-  matched in setup and audit on each platform; if T3 changes them, update both.
+  bar: OpenCode keeps one hand-written update step, on Ubuntu.
+- The Windows T3 CLI-service marker (its scheduled task) is matched in setup and audit;
+  if T3 changes it, update both.

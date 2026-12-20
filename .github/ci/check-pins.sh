@@ -8,8 +8,7 @@
 # - note when it is out of active support (still patched), naming the newest
 #   release, so a bump is considered before the pin goes stale
 #
-# Also fails when setup-windows.ps1's NodeMajorVersion no longer mirrors
-# NODE_MAJOR_VERSION. Needs curl and jq.
+# Needs curl and jq.
 #
 #   bash .github/ci/check-pins.sh
 set -euo pipefail
@@ -69,13 +68,5 @@ echo "Pins in setup-ubuntu.sh (checked $today):"
 check "NODE_MAJOR_VERSION" nodejs "$node"
 check "KUBECTL_VERSION" kubernetes "${kubectl#v}"
 check "DOTNET_SDK_VERSION" dotnet "${dotnet%%.*}"
-
-win_node=$(grep -m1 -oE 'NodeMajorVersion[[:space:]]*=[[:space:]]*[0-9]+' "$ROOT/setup-windows.ps1" | grep -oE '[0-9]+$' || true)
-if [[ "$win_node" != "$node" ]]; then
-  annotate error "setup-windows.ps1 NodeMajorVersion is '${win_node:-missing}', NODE_MAJOR_VERSION is '$node' — keep them in step"
-  status=1
-else
-  echo "✓ setup-windows.ps1 NodeMajorVersion mirrors NODE_MAJOR_VERSION ($node)"
-fi
 
 exit $status
