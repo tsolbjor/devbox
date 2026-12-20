@@ -118,11 +118,11 @@ SHELL_HISTORY_SIZE="${SHELL_HISTORY_SIZE:-200000}"          # HISTSIZE/SAVEHIST 
 # at all. Same problem, same fix as PSReadLine's InlinePrediction colour on Windows.
 ZSH_AUTOSUGGEST_COLOR="${ZSH_AUTOSUGGEST_COLOR:-fg=#7f849c}"
 
-INSTALL_NODE="${INSTALL_NODE:-true}"             # Node via fnm (per-project versions; see ensure_node)
-NODE_MAJOR_VERSION="${NODE_MAJOR_VERSION:-26}"   # fnm default. Active LTS since Oct 2026 (24 is in
+INSTALL_NODE="${INSTALL_NODE:-true}"             # Node via mise (per-project versions; see ensure_node)
+NODE_MAJOR_VERSION="${NODE_MAJOR_VERSION:-26}"   # default Node major. Active LTS since Oct 2026 (24 is in
                                                  # maintenance to Apr 2028); CI's check-pins.sh says when
                                                  # to move. https://nodejs.org/en/about/previous-releases
-FNM_DIR="${FNM_DIR:-$HOME/.local/share/fnm}"     # fnm binary + every Node version it installs
+FNM_DIR="${FNM_DIR:-$HOME/.local/share/fnm}"     # where earlier setups put fnm; removed once mise provides Node
 NPM_GLOBAL_PREFIX="${NPM_GLOBAL_PREFIX:-$HOME/.local}"   # npm -g target shared by all Node versions;
                                                          # binaries land in $NPM_GLOBAL_PREFIX/bin
 MIGRATE_LEGACY_NODE="${MIGRATE_LEGACY_NODE:-ask}"      # ask | yes | no — move off apt nodejs / NodeSource / nvm
@@ -633,9 +633,17 @@ render_mise_tools() {
 # The CLI tools devbox installs through mise (ADR 0020). update-ubuntu.sh moves the
 # `latest` ones with `mise upgrade`. Your own global tools go in
 # ~/.config/mise/config.toml, which mise reads alongside this file.
-
-[tools]
 HEADER
+  if [[ "$INSTALL_NODE" == "true" ]]; then
+    cat <<'SETTINGS'
+
+[settings]
+# A repo's .nvmrc / .node-version selects its Node, as with fnm and nvm before.
+# The default Node is in conf.d/node.toml.
+idiomatic_version_file_enable_tools = ["node"]
+SETTINGS
+  fi
+  printf '\n[tools]\n'
   for spec in "${MISE_TOOL_SPECS[@]}"; do
     IFS='|' read -r flag tool version bins <<<"$spec"
     [[ "${!flag}" == "true" ]] || continue
@@ -770,37 +778,41 @@ ensure_1password_app() {
   ensure_pkg 1password
 }
 
-# Node comes from fnm, not apt. Client repos pin their own Node (.nvmrc,
-# .node-version, package.json engines) and fnm switches on `cd`, without the
-# shell-startup cost of sourcing nvm.sh. NODE_MAJOR_VERSION is only the *default*.
+# Node comes from mise, not apt (ADR 0020; fnm before it). Client repos pin their
+# own Node (.nvmrc, .node-version, mise.toml) and mise switches on `cd`: devbox.toml
+# turns on its reading of the first two (idiomatic_version_file_enable_tools).
+# NODE_MAJOR_VERSION is only the *default*.
 #
-# Keyed on the pinned major rather than on `node` existing, like ensure_dotnet:
-# fnm installs versions side by side, so bumping the pin and rerunning adds the
-# new major and removes nothing. Moving the default onto it is a decision, not a
-# refresh, so a rerun only reports that; `update-ubuntu.sh --pins` asks and moves it.
+# The default lives in NODE_DEFAULT_FILE, apart from the rendered devbox.toml: it is
+# written once and then left alone, because moving it changes every shell outside a
+# pinned project — a decision, not a refresh (ADR 0011). `update-ubuntu.sh --pins`
+# asks and moves it; a rerun only reports a gap. mise upgrade (update-ubuntu.sh)
+# moves it to the newest patch of its major.
 #
 # npm globals go to NPM_GLOBAL_PREFIX rather than the active Node's own prefix.
-# fnm gives every version its own, so globals would otherwise vanish on each patch
+# mise gives every version its own, so globals would otherwise vanish on each patch
 # update and inside any project whose .nvmrc selects another Node. It is
 # user-owned, so no sudo, and the default (~/.local) drops the binaries into
 # ~/.local/bin, which is already on PATH.
+NODE_DEFAULT_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/mise/conf.d/node.toml"
 
-# Put fnm and its default Node on PATH for this (non-interactive) script.
-# ~/.config/devbox/<shell>rc does the same for interactive shells.
-activate_fnm() {
-  [[ -x "$FNM_DIR/fnm" ]] || return 1
-  export FNM_DIR
-  case ":$PATH:" in *":$FNM_DIR:"*) ;; *) export PATH="$FNM_DIR:$PATH" ;; esac
-  # A set but missing XDG_RUNTIME_DIR (WSL without a systemd login session) makes
-  # fnm env fail; it falls back to ~/.local/state without one.
-  if [[ -n "${XDG_RUNTIME_DIR:-}" && ! -w "$XDG_RUNTIME_DIR" ]]; then
-    eval "$(env -u XDG_RUNTIME_DIR fnm env --shell bash)"
-  else
-    eval "$(fnm env --shell bash)"
-  fi
+render_node_default() {
+  cat <<NODE
+# Written by devbox (setup-ubuntu.sh) when missing, and then left alone: edit it to
+# choose another default, or let \`bash update-ubuntu.sh --pins\` move it to the pin.
+# The Node every folder gets that does not pin its own (.nvmrc, .node-version, mise.toml).
+[tools]
+node = "$1"
+NODE
 }
 
-# The version fnm's `default` alias points at (e.g. v24.21.0), or nothing.
+# The default Node major in NODE_DEFAULT_FILE (e.g. 26), or nothing.
+node_default_major() {
+  sed -n 's/^node = "\([^"]*\)".*/\1/p' "$NODE_DEFAULT_FILE" 2>/dev/null | head -1
+}
+
+# The version fnm's `default` alias points at (e.g. v24.21.0), or nothing: what a
+# machine moving off fnm ran, kept as its mise default.
 fnm_default_version() {
   local link
   link="$(readlink "$FNM_DIR/aliases/default" 2>/dev/null)" || return 0
@@ -814,7 +826,7 @@ npm_global_installed() {
 }
 
 
-# Earlier Node installs fnm supersedes: apt's nodejs, NodeSource, nvm, and globals
+# Earlier Node installs mise supersedes: apt's nodejs, NodeSource, nvm, and globals
 # in the root-owned prefix those used. Each is left alone unless you say so —
 # purging apt's nodejs takes its reverse dependencies with it, and the nvm lines
 # are your own rc edits — so every step asks first (MIGRATE_LEGACY_NODE: ask |
@@ -853,7 +865,7 @@ migrate_legacy_node() {
   local dir bin pkgs pkg rc apt_pkgs n
 
   # 1. Globals first, while their old Node still exists to have installed them:
-  #    reinstall each into NPM_GLOBAL_PREFIX under fnm, then drop the old copy and
+  #    reinstall each into NPM_GLOBAL_PREFIX under mise's Node, then drop the old copy and
   #    its bin links. Nothing is lost — anything you had, you keep.
   for dir in /usr/local/lib/node_modules /usr/lib/node_modules; do
     [[ "$dir" == "$NPM_GLOBAL_PREFIX/lib/node_modules" ]] && continue
@@ -873,7 +885,7 @@ migrate_legacy_node() {
     fi
   done
 
-  # 2. nvm: its rc lines (backed up first) and its directory. fnm's block already
+  # 2. nvm: its rc lines (backed up first) and its directory. mise's shims already
   #    wins PATH, so this only buys back the shell-startup time.
   local nvm_rcs=()
   for rc in "$HOME/.bashrc" "$HOME/.zshrc"; do
@@ -912,36 +924,44 @@ migrate_legacy_node() {
 }
 
 ensure_node() {
-  if activate_fnm; then
-    echo "✓ fnm already installed ($(fnm --version))"
+  if ! ensure_command mise; then
+    echo "⚠ mise is not installed (INSTALL_MISE=false?) — skipping Node"
+    return
+  fi
+  case ":$PATH:" in *":$(mise_shims_dir):"*) ;; *) PATH="$(mise_shims_dir):$PATH"; export PATH ;; esac
+
+  local default from=""
+  if [[ -f "$NODE_DEFAULT_FILE" ]]; then
+    echo "✓ $NODE_DEFAULT_FILE sets the default Node"
   else
-    echo "→ Installing fnm"
-    # --skip-shell: the installer would append an unmanaged block to one rc file;
-    # ~/.config/devbox/<shell>rc initialises fnm for both shells.
-    curl -fsSL https://fnm.vercel.app/install | bash -s -- --install-dir "$FNM_DIR" --skip-shell
-    activate_fnm
-    echo "✓ fnm installed ($(fnm --version))"
+    default="$NODE_MAJOR_VERSION"
+    # A machine moving off fnm keeps the major it ran; moving it is --pins' call.
+    from="$(fnm_default_version)"; from="${from#v}"; from="${from%%.*}"
+    [[ -n "$from" ]] && default="$from"
+    echo "→ Writing $NODE_DEFAULT_FILE (default Node ${default}${from:+, the major fnm ran})"
+    mkdir -p "$(dirname "$NODE_DEFAULT_FILE")"
+    render_node_default "$default" > "$NODE_DEFAULT_FILE"
+  fi
+  default="$(node_default_major)"
+
+  # From $HOME, so no project's own Node version joins in.
+  if (cd "$HOME" && mise where node >/dev/null 2>&1); then
+    echo "✓ node ${default} installed (mise)"
+  else
+    echo "→ Installing Node.js ${default} (mise)"
+    (cd "$HOME" && mise install node)
+    echo "✓ node $(cd "$HOME" && node --version) installed"
+  fi
+  if [[ "$default" != "$NODE_MAJOR_VERSION" ]]; then
+    echo "⚠ default Node is ${default}, pin is ${NODE_MAJOR_VERSION} — move it with: bash update-ubuntu.sh --pins"
   fi
 
-  if fnm list 2>/dev/null | grep -qE "^\* v${NODE_MAJOR_VERSION}\."; then
-    echo "✓ node ${NODE_MAJOR_VERSION}.x already installed (fnm)"
-  else
-    echo "→ Installing Node.js ${NODE_MAJOR_VERSION}.x (fnm)"
-    fnm install "$NODE_MAJOR_VERSION"
+  # fnm and every Node it installed: unused once mise provides Node, since the
+  # generated rc no longer loads it. Globals live in NPM_GLOBAL_PREFIX, not here.
+  if [[ -d "$FNM_DIR" ]] && (cd "$HOME" && mise which node >/dev/null 2>&1); then
+    echo "→ Removing fnm ($FNM_DIR) — mise provides Node now"
+    rm -rf "$FNM_DIR" "${XDG_STATE_HOME:-$HOME/.local/state}/fnm_multishells"
   fi
-
-  local default
-  default="$(fnm_default_version)"
-  if [[ -z "$default" ]]; then
-    echo "→ Setting fnm default to ${NODE_MAJOR_VERSION}.x"
-    fnm default "$NODE_MAJOR_VERSION"
-  elif [[ "$default" == "v${NODE_MAJOR_VERSION}."* ]]; then
-    echo "✓ fnm default is $default"
-  else
-    echo "⚠ fnm default is $default, pin is ${NODE_MAJOR_VERSION}.x — move it with: bash update-ubuntu.sh --pins"
-  fi
-  # Re-evaluate: the multishell link fnm env made above predates any default.
-  activate_fnm
 
   # Read from ~/.npmrc: npm refuses `npm config get prefix` ("protected"), and
   # `npm prefix -g` output is masked as npm_global_installed explains.
@@ -992,7 +1012,7 @@ ensure_node() {
 
 # Claude Code, from Anthropic's installer rather than as an npm global. The native
 # install lands in ~/.local/bin and updates itself in the background, which is the
-# upstream-recommended path, and it does not tie `claude` to whichever Node fnm
+# upstream-recommended path, and it does not tie `claude` to whichever Node mise
 # has active. No Node dependency either — npm ships the same native binary, it
 # just wraps it in a package.
 ensure_claude_code() {
@@ -1228,14 +1248,13 @@ DEVBOX_RC_DIR="$HOME/.config/devbox"
 MANAGED_END='# --- end devbox block ---'
 
 render_devbox_rc() {
-  local shell="$1" fnm_dir="$FNM_DIR" dotnet_dir="$DOTNET_INSTALL_DIR"
+  local shell="$1" dotnet_dir="$DOTNET_INSTALL_DIR"
   case "$shell" in
     zsh|bash) ;;
     *) echo "render_devbox_rc: unknown shell '$shell' (bash|zsh)" >&2; return 1 ;;
   esac
   # Written as $HOME/... when under the home directory, so the file reads the same
   # on every machine and for every user.
-  [[ "$fnm_dir" == "$HOME/"* ]] && fnm_dir="\$HOME/${fnm_dir#"$HOME"/}"
   [[ "$dotnet_dir" == "$HOME/"* ]] && dotnet_dir="\$HOME/${dotnet_dir#"$HOME"/}"
 
   cat <<HEADER
@@ -1251,34 +1270,15 @@ HEADER
   if [[ "$INSTALL_MISE" == "true" ]]; then
     cat <<'SHIMS'
 
-# The CLI tools from mise (~/.config/mise/conf.d/devbox.toml): its shims, ahead of
+# The CLI tools and Node from mise (~/.config/mise/conf.d/): its shims, ahead of
 # everything below that initialises one of them (zoxide, atuin, starship). They stay
-# on PATH for scripts too; `mise activate` further down adds the per-folder [env].
+# on PATH for scripts too, and pick each folder's Node (.nvmrc, .node-version);
+# `mise activate` further down adds the per-folder [env]. npm globals live in one
+# prefix shared by every Node version (~/.npmrc).
 __devbox_mise_shims="${MISE_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/mise}/shims"
 case ":$PATH:" in *":$__devbox_mise_shims:"*) ;; *) export PATH="$__devbox_mise_shims:$PATH" ;; esac
 unset __devbox_mise_shims
 SHIMS
-  fi
-
-  if [[ "$INSTALL_NODE" == "true" ]]; then
-    cat <<FNM
-
-# Node (fnm). --use-on-cd switches Node on entering a directory that carries
-# .nvmrc / .node-version / package.json engines; elsewhere the fnm default applies.
-# npm globals live in one prefix shared by every version (~/.npmrc).
-# fnm keeps its per-shell link under \$XDG_RUNTIME_DIR when that is set, and fails
-# outright when WSL sets it but never created /run/user/<uid> (no systemd login
-# session). Node then never reaches PATH, nor anything started from this shell.
-if [ -x "$fnm_dir/fnm" ]; then
-  export FNM_DIR="$fnm_dir"
-  export PATH="\$FNM_DIR:\$PATH"
-  if [ -n "\${XDG_RUNTIME_DIR:-}" ] && [ ! -w "\$XDG_RUNTIME_DIR" ]; then
-    eval "\$(env -u XDG_RUNTIME_DIR fnm env --use-on-cd --shell $shell)"
-  else
-    eval "\$(fnm env --use-on-cd --shell $shell)"
-  fi
-fi
-FNM
   fi
 
   if [[ "$INSTALL_DOTNET" == "true" ]]; then
@@ -1673,7 +1673,7 @@ LAUNCHER
 # starship's per-prompt hook must run before mise's.
 render_devbox_prompt_tools() {
   local shell="$1" code_dir="$CODE_DIR"
-  # As $HOME/... when under the home directory, like the fnm and dotnet paths above.
+  # As $HOME/... when under the home directory, like the dotnet path above.
   [[ "$code_dir" == "$HOME/"* ]] && code_dir="\$HOME/${code_dir#"$HOME"/}"
   if [[ "$INSTALL_ZOXIDE" == "true" ]]; then
     cat <<ZOX
@@ -1913,9 +1913,8 @@ configure_starship() {
 # Keyed on the pinned SDK, not on "is dotnet present at all". .NET SDKs install
 # side by side, so bumping DOTNET_SDK_VERSION and rerunning adds the new one and
 # leaves the old in place — nothing is removed and no project stops building.
-# (ensure_node does the same for Node majors under fnm. kubectl cannot: its pin
-# replaces the installed minor, so it stays guarded and is handled by
-# `update-ubuntu.sh --pins`.) `update-ubuntu.sh` moves each installed major to its
+# (kubectl's pin moves the same way, through mise — ADR 0025; Node's default does
+# not, see ensure_node.) `update-ubuntu.sh` moves each installed major to its
 # newest band.
 
 # Put DOTNET_INSTALL_DIR on PATH for this (non-interactive) script, ahead of any
@@ -2390,7 +2389,7 @@ if [[ "$INSTALL_ZSH_PLUGINS" == "true" ]]; then
 fi
 
 if [[ "$INSTALL_NODE" == "true" ]]; then
-  log "Installing fnm, Node.js and npm-global CLIs"
+  log "Installing Node.js (mise) and npm-global CLIs"
   ensure_node
 fi
 

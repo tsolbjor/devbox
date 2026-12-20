@@ -45,7 +45,7 @@ IGNORE_DOTNET="${IGNORE_DOTNET:-microsoft.powerapps.cli.tool}"   # pac — clien
 IGNORE_PATTERNS="${IGNORE_PATTERNS:-}"
 
 # Keep in step with setup-ubuntu.sh.
-FNM_DIR="${FNM_DIR:-$HOME/.local/share/fnm}"
+FNM_DIR="${FNM_DIR:-$HOME/.local/share/fnm}"   # where earlier setups put fnm
 NPM_GLOBAL_PREFIX="${NPM_GLOBAL_PREFIX:-$HOME/.local}"
 DOTNET_INSTALL_DIR="${DOTNET_INSTALL_DIR:-$HOME/.dotnet}"
 
@@ -61,13 +61,6 @@ done
 # =========================
 # IMPLEMENTATION
 # =========================
-# Audit the fnm default Node whatever shell this was launched from: the npm
-# extras check and the node pin both read it, and a non-interactive caller may
-# not have sourced the rc block that puts it on PATH.
-if [[ -x "$FNM_DIR/fnm" ]]; then
-  export FNM_DIR PATH="$FNM_DIR:$PATH"
-  eval "$("$FNM_DIR/fnm" env --shell bash)"
-fi
 # Likewise the .NET in DOTNET_INSTALL_DIR, ahead of any apt /usr/bin/dotnet, as
 # ~/.config/devbox/<shell>rc puts it: the CLI, tools and pin checks read that one.
 if [[ -x "$DOTNET_INSTALL_DIR/dotnet" ]]; then
@@ -77,6 +70,10 @@ fi
 # mise (ADR 0020), and every check below should see the copy a shell sees.
 MISE_SHIMS="${MISE_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/mise}/shims"
 MISE_TOOLS_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/mise/conf.d/devbox.toml"
+NODE_DEFAULT_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/mise/conf.d/node.toml"
+# mise's shims, as the generated rc puts them: Node (the default, read from $HOME —
+# the audit cds there before reading it) and the CLI tools, whatever shell this was
+# launched from.
 [[ -d "$MISE_SHIMS" ]] && export PATH="$MISE_SHIMS:$PATH"
 
 drift=0
@@ -663,34 +660,39 @@ if [[ "$CHECK_PINS" == "true" ]]; then
 
   want_node=$(setup_pin NODE_MAJOR_VERSION)
   if [[ -n "$want_node" ]]; then
-    if [[ -x "$FNM_DIR/fnm" ]]; then
-      node_default=""
-      link=$(readlink "$FNM_DIR/aliases/default" 2>/dev/null) && node_default=$(basename "$(dirname "$link")")
-      have=${node_default#v}; have=${have%%.*}
+    if [[ -f "$NODE_DEFAULT_FILE" ]]; then
+      have=$(sed -n 's/^node = "\([^"]*\)".*/\1/p' "$NODE_DEFAULT_FILE" | head -1)
+      node_default=$(cd "$HOME" && node --version 2>/dev/null || true)
       [[ "$have" == "$want_node" ]] \
-        && report_ok "node ${want_node}.x is the fnm default ($node_default)." \
-        || pin_drift "node (fnm default)" "${want_node}.x" "${node_default:-unset}"
+        && report_ok "node ${want_node}.x is the default (${node_default:-not installed})." \
+        || pin_drift "node (default, $NODE_DEFAULT_FILE)" "${want_node}" "${have:-unset}"
     elif grep -q '^INSTALL_NODE="${INSTALL_NODE:-true}"' "$SETUP"; then
-      report_drift "fnm not installed — setup provides Node through it" "fix: bash setup-ubuntu.sh"
+      report_drift "No default Node ($NODE_DEFAULT_FILE missing) — setup provides Node through mise" "fix: bash setup-ubuntu.sh"
     fi
   fi
 fi
 
 # ---------- node toolchain ----------
-# Setup provides Node through fnm, with npm globals in one prefix shared by every
-# Node version. Anything else providing node — the apt package, NodeSource, nvm, a
-# root-owned global prefix from before — is either shadowed by fnm or shadowing it,
+# Setup provides Node through mise, with npm globals in one prefix shared by every
+# Node version. Anything else providing node — fnm, the apt package, NodeSource, nvm,
+# a root-owned global prefix from before — is either shadowed by mise or shadowing it,
 # and never updated either way. The `node` that wins PATH can look fine while an
 # off-pin copy sits behind it, reachable as `nodejs`, /usr/bin/node, or from any
 # shell that skipped the rc block, so each is checked on its own.
-if [[ "$CHECK_CONFIG" == "true" && -x "$FNM_DIR/fnm" ]]; then
-  section "Node toolchain (fnm)"
+if [[ "$CHECK_CONFIG" == "true" && -f "$NODE_DEFAULT_FILE" ]]; then
+  section "Node toolchain (mise)"
   node_clean=true
+
+  if [[ -d "$FNM_DIR" ]]; then
+    node_clean=false
+    report_drift "fnm and its Node versions are still in $FNM_DIR (unused: mise provides Node)" \
+      "fix: bash setup-ubuntu.sh   (removes it)" "or:  rm -rf $FNM_DIR"
+  fi
 
   apt_node=$(dpkg-query -W -f='${db:Status-Status} ${Version}' nodejs 2>/dev/null || true)
   if [[ "$apt_node" == installed\ * ]]; then
     node_clean=false
-    report_drift "apt nodejs ${apt_node#installed } installed alongside fnm" \
+    report_drift "apt nodejs ${apt_node#installed } installed alongside mise's Node" \
 "fix: bash setup-ubuntu.sh   (offers to migrate it; MIGRATE_LEGACY_NODE=yes to skip the prompt)" \
       "or:  sudo apt-get purge nodejs npm && sudo apt-get autoremove"
   fi
@@ -703,7 +705,7 @@ if [[ "$CHECK_CONFIG" == "true" && -x "$FNM_DIR/fnm" ]]; then
   for rc in "$HOME/.bashrc" "$HOME/.zshrc"; do
     if [[ -f "$rc" ]] && grep -q 'NVM_DIR' "$rc"; then
       node_clean=false
-      report_drift "$(basename "$rc") still loads nvm (slows startup; fnm supersedes it)" \
+      report_drift "$(basename "$rc") still loads nvm (slows startup; mise supersedes it)" \
 "fix: bash setup-ubuntu.sh   (offers to migrate it; MIGRATE_LEGACY_NODE=yes to skip the prompt)" \
         "or:  remove the NVM_DIR lines from $rc, then rm -rf ~/.nvm"
     fi
@@ -714,7 +716,7 @@ if [[ "$CHECK_CONFIG" == "true" && -x "$FNM_DIR/fnm" ]]; then
     if [[ -n "$leftovers" ]]; then
       node_clean=false
       report_drift "npm globals left in old root-owned prefix $dir: $leftovers" \
-"fix: bash setup-ubuntu.sh   (offers to reinstall them under fnm and remove these; MIGRATE_LEGACY_NODE=yes to skip the prompt)" \
+"fix: bash setup-ubuntu.sh   (offers to reinstall them under mise's Node and remove these; MIGRATE_LEGACY_NODE=yes to skip the prompt)" \
         "or:  sudo rm -rf $dir/<pkg> plus its link in ${dir%/lib/node_modules}/bin"
     fi
   done
@@ -731,13 +733,13 @@ if [[ "$CHECK_CONFIG" == "true" && -x "$FNM_DIR/fnm" ]]; then
   # `nodejs` / non-interactive shells may get a different one. Windows copies under
   # /mnt/ arrive via interop PATH and are ignored; usrmerge makes /bin and /usr/bin
   # one directory, so dedupe on the resolved path.
-  node_paths=$(type -ap node 2>/dev/null | grep -v '^/mnt/' | while read -r p; do readlink -f "$p"; done | awk '!seen[$0]++' || true)
+  node_paths=$(type -ap node 2>/dev/null | grep -v -e '^/mnt/' -e "^$MISE_SHIMS/" | while read -r p; do readlink -f "$p"; done | awk '!seen[$0]++' || true)
   if [[ $(grep -c . <<<"$node_paths") -gt 1 ]]; then
     node_clean=false
     report_warn "multiple node installs on PATH (first wins): $(paste -sd' ' <<<"$node_paths")"
   fi
 
-  [[ "$node_clean" == "true" ]] && report_ok "fnm is the only Node provider; npm globals in $NPM_GLOBAL_PREFIX."
+  [[ "$node_clean" == "true" ]] && report_ok "mise is the only Node provider; npm globals in $NPM_GLOBAL_PREFIX."
 fi
 
 # ---------- .NET toolchain ----------

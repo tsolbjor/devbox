@@ -21,7 +21,7 @@ Work that is planned but not yet decided or built belongs in [../plans/](../plan
 | [0001](0001-record-architecture-decisions.md) | Record architecture decisions in docs/adr | Accepted | 2026-11-08 |
 | [0002](0002-idempotent-scripts-with-parsed-audit.md) | Idempotent ensure-scripts, with audits that parse setup for the expected state | Accepted | 2026-07-12 |
 | [0003](0003-generated-shell-config.md) | Generate the WSL shell config into ~/.config/devbox | Accepted | 2026-09-26 |
-| [0004](0004-node-via-fnm-shared-npm-prefix.md) | Node via fnm, npm globals in one shared prefix | Accepted | 2026-09-26 |
+| [0004](0004-node-via-fnm-shared-npm-prefix.md) | Node via fnm, npm globals in one shared prefix | Superseded by [0020](0020-tools-via-mise-on-both-platforms.md) on Ubuntu (the shared prefix stays) | 2026-09-26 |
 | [0005](0005-dotnet-via-dotnet-install.md) | .NET SDK from dotnet-install.sh into ~/.dotnet, not apt | Accepted | 2026-11-02 |
 | [0006](0006-claude-code-native-installer.md) | Claude Code from the native installer, not winget or npm | Accepted | 2026-09-24 |
 | [0007](0007-starship-prompt-omz-framework-only.md) | Starship is the only prompt; oh-my-zsh as a framework only | Accepted | 2026-08-05 |
@@ -37,7 +37,7 @@ Work that is planned but not yet decided or built belongs in [../plans/](../plan
 | [0017](0017-opencode-native-binary.md) | OpenCode is installed as its native binary, not the npm package | Accepted | 2026-12-07 |
 | [0018](0018-rancher-desktop-kubernetes-off-by-default.md) | Rancher Desktop starts with Kubernetes off; after that the user decides | Accepted | 2026-12-09 |
 | [0019](0019-wslconfig-merged-all-cpus-swap-reclaim.md) | Merge .wslconfig key by key; give WSL every CPU, swap and memory reclaim | Accepted | 2026-12-20 |
-| [0020](0020-tools-via-mise-on-both-platforms.md) | Install CLI tools and Node through mise on both platforms | Accepted (Ubuntu CLI tools done; Node and Windows pending) | 2026-12-20 |
+| [0020](0020-tools-via-mise-on-both-platforms.md) | Install CLI tools and Node through mise on both platforms | Accepted (Ubuntu done; Windows pending) | 2026-12-20 |
 | [0021](0021-windows-host-is-terminal-gui-and-azure-clis.md) | The Windows host is for the terminal, GUI apps and the Azure CLIs; toolchains live in WSL | Accepted | 2026-12-20 |
 | [0022](0022-ssh-key-for-signing-only-through-an-agent.md) | Git authenticates over HTTPS; the SSH key signs commits, through an agent | Accepted (not yet implemented) | 2026-12-20 |
 | [0023](0023-windows-terminal-default-wezterm-optional.md) | Windows Terminal is the default terminal on Windows; WezTerm is optional | Accepted (not yet implemented) | 2026-12-20 |

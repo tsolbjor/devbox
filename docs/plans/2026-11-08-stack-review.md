@@ -119,7 +119,14 @@ These block or shape other items. All five were decided on 2026-12-20, each with
       ([ADR 0025](../adr/0025-kubectl-follows-its-pin-through-mise.md)). `--pins` now
       handles Node only.
     - **B5:** settled for good, since the shims come first on PATH.
-  - [ ] **Phase C: Node from fnm to mise**, which supersedes ADR 0004.
+  - [x] **Phase C (2026-12-20): Node from fnm to mise** on Ubuntu; supersedes ADR 0004
+    there, while the shared npm prefix stays.
+    - **Default:** lives in `conf.d/node.toml`, written once and moved only by `--pins`
+      (ADR 0011 holds). A machine moving off fnm keeps the major it ran.
+    - **Repo pins:** `.nvmrc` / `.node-version` are read through
+      `idiomatic_version_file_enable_tools`.
+    - **Update:** `update_node` is gone; Node's patch moves with `mise upgrade`.
+    - **fnm:** removed once mise provides Node, and the audit reports one left behind.
   - [ ] **Phase D: Windows** (with A3).
 - [ ] **A2. Turn update into setup with an upgrade mode, not a second script.** Setup's
   "installed, so skip" and update's "older, so replace" are two implementations of the

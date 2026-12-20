@@ -15,11 +15,9 @@ UPDATE_AZD="${UPDATE_AZD:-true}"                     # azd CLI (re-runs the Micr
 UPDATE_DOTNET="${UPDATE_DOTNET:-true}"               # each SDK major in DOTNET_INSTALL_DIR to its newest band/patch
 DOTNET_INSTALL_DIR="${DOTNET_INSTALL_DIR:-$HOME/.dotnet}"   # keep in step with setup-ubuntu.sh
 UPDATE_DOTNET_TOOLS="${UPDATE_DOTNET_TOOLS:-true}"   # dotnet tool update -g, per installed global tool
-UPDATE_NODE="${UPDATE_NODE:-true}"                   # fnm itself + latest patch of the default Node major
-FNM_DIR="${FNM_DIR:-$HOME/.local/share/fnm}"         # keep in step with setup-ubuntu.sh
 
 # Major-version move for the node pin in setup-ubuntu.sh. OFF by default and
-# never part of a routine refresh: it moves the fnm default every new shell gets,
+# never part of a routine refresh: it moves the default Node every new shell gets,
 # so it asks first. (The dotnet and kubectl pins are not here: SDKs coexist, so
 # ensure_dotnet handles a new one on a plain setup rerun, and kubectl comes from
 # mise, whose config setup rewrites from the pin.)
@@ -40,17 +38,16 @@ usage() {
 Usage: update-ubuntu.sh [options]
 
   --skip-apt           Skip apt update/upgrade
-  --skip-mise-tools    Skip `mise upgrade` of the CLI tools (k9s, stern, starship,
-                       zoxide, delta, lazygit, glow, yq, sops, yazi, atuin,
-                       kubectx/kubens, kubelogin)
+  --skip-mise-tools    Skip `mise upgrade` of the CLI tools (kubectl, helm, tofu,
+                       gh, k9s, stern, starship, zoxide, delta, …) and of Node
+                       (newest patch of the default major)
   --skip-aspire        Skip Aspire CLI update
   --skip-opencode      Skip OpenCode update
   --skip-t3-code       Skip T3 Code update
   --skip-azd           Skip Azure Developer CLI update
   --skip-dotnet        Skip .NET SDK update (newest feature band per major)
   --skip-dotnet-tools  Skip .NET global tool updates
-  --skip-node          Skip fnm + Node patch update
-  --pins               Offer to move the fnm default Node to the major pinned
+  --pins               Offer to move the default Node to the major pinned
                        in setup-ubuntu.sh (asks first; off by default)
   --pins-yes           As --pins, but answer yes to every prompt
   --skip-omz           Skip oh-my-zsh update
@@ -73,7 +70,9 @@ while [[ $# -gt 0 ]]; do
     --skip-azd)          UPDATE_AZD=false ;;
     --skip-dotnet)       UPDATE_DOTNET=false ;;
     --skip-dotnet-tools) UPDATE_DOTNET_TOOLS=false ;;
-    --skip-node)         UPDATE_NODE=false ;;
+    # Node's patch updates come with the mise tools now (ADR 0020).
+    --skip-node)
+      echo "⚠ --skip-node is gone: Node updates with mise now — use --skip-mise-tools" >&2 ;;
     --pins)              UPDATE_PINS=true ;;
     --pins-yes)          UPDATE_PINS=true; PINS_ASSUME_YES=true ;;
     --skip-omz)          UPDATE_OMZ=false ;;
@@ -96,7 +95,7 @@ FAILED_STEPS=()
 # pipefail stay in force inside it. Called as `if ! "$fn"` instead, bash would
 # suspend set -e for the whole function: a failed sudo or `curl | sudo tar`
 # fell straight through to the step's "✓ updated" line. Steps share no state
-# (each activates fnm/dotnet itself), so the subshell costs nothing.
+# (each activates mise/dotnet itself), so the subshell costs nothing.
 run_step() {
   local label="$1" skip_flag="$2" fn="$3" rc
   log "$label"
@@ -120,25 +119,10 @@ ensure_command() {
   command -v "$1" >/dev/null 2>&1
 }
 
-# Put fnm and its default Node on PATH for this script (see setup-ubuntu.sh).
-activate_fnm() {
-  [[ -x "$FNM_DIR/fnm" ]] || return 1
-  export FNM_DIR
-  case ":$PATH:" in *":$FNM_DIR:"*) ;; *) export PATH="$FNM_DIR:$PATH" ;; esac
-  # A set but missing XDG_RUNTIME_DIR (WSL without a systemd login session) makes
-  # fnm env fail; it falls back to ~/.local/state without one.
-  if [[ -n "${XDG_RUNTIME_DIR:-}" && ! -w "$XDG_RUNTIME_DIR" ]]; then
-    eval "$(env -u XDG_RUNTIME_DIR fnm env --shell bash)"
-  else
-    eval "$(fnm env --shell bash)"
-  fi
-}
-
-# The version fnm's `default` alias points at (e.g. v24.21.0), or nothing.
-fnm_default_version() {
-  local link
-  link="$(readlink "$FNM_DIR/aliases/default" 2>/dev/null)" || return 0
-  basename "$(dirname "$link")"
+# Put mise's shims — and so Node and the CLI tools — on PATH for this script.
+activate_mise_shims() {
+  local shims="${MISE_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/mise}/shims"
+  case ":$PATH:" in *":$shims:"*) ;; *) export PATH="$shims:$PATH" ;; esac
 }
 
 # Latest release tag of a GitHub repo, or a non-zero return with a reason (see
@@ -190,9 +174,12 @@ update_mise_tools() {
     echo "⚠ $file missing — run bash setup-ubuntu.sh to move the CLI tools to mise"
     return
   fi
+  activate_mise_shims   # gh, for the token
   if [[ -z "$token" ]] && ensure_command gh; then token="$(gh auth token 2>/dev/null || true)"; fi
+  # From $HOME: every global tool, Node's default (conf.d/node.toml) included, and
+  # no project's own pins. Node moves to the newest patch of its major only.
   cd "$HOME"
-  echo "→ Upgrading mise tools"
+  echo "→ Upgrading mise tools and Node"
   GITHUB_TOKEN="$token" mise upgrade
   echo "✓ mise tools up to date"
 }
@@ -450,34 +437,34 @@ update_pins() {
   # Parsed, not duplicated: the pin lives in setup-ubuntu.sh alone.
   setup_pin() { grep -m1 "^${1}=" "$setup" | sed -e 's/^[^:]*:-//' -e 's/}.*//'; }
 
-  local want
+  local want have file="${XDG_CONFIG_HOME:-$HOME/.config}/mise/conf.d/node.toml"
   # --- node ---
-  # Side by side under fnm: the new major is installed next to the old one and
-  # nothing is removed. What moves is the default — every new shell, and every
-  # directory without its own .nvmrc / .node-version, gets it.
+  # Under mise the new major is installed next to the old one, and nothing is
+  # removed. What moves is the default in node.toml (written by setup-ubuntu.sh):
+  # every new shell, and every directory without its own .nvmrc / .node-version /
+  # mise.toml, gets it.
   want=$(setup_pin NODE_MAJOR_VERSION || true)
-  if ! activate_fnm; then
-    echo "✓ fnm not installed, skipping node (bash setup-ubuntu.sh installs it)"
-  else
-    local default
-    default="$(fnm_default_version)"
-    have="${default#v}"; have="${have%%.*}"
-    if [[ -n "$want" && "$have" != "$want" ]]; then
-      echo "→ fnm default is node ${default:-unset}, pin is ${want}.x"
-      echo "  This installs ${want}.x alongside and makes it the fnm default. Projects"
-      echo "  that pin their own Node are unaffected. Globals live in the shared npm"
-      echo "  prefix and carry over, but anything with a native addon needs reinstalling"
-      echo "  against the new ABI."
-      if confirm_pin; then
-        fnm install "$want"
-        fnm default "$want"
-        echo "✓ fnm default now $(fnm_default_version)"
-      else
-        echo "  skipped"
-      fi
-    elif [[ -n "$want" ]]; then
-      echo "✓ fnm default already at the pinned ${want}.x ($default)"
+  if ! ensure_command mise || [[ ! -f "$file" ]]; then
+    echo "✓ no default Node from mise yet, skipping node (bash setup-ubuntu.sh sets it up)"
+    return 0
+  fi
+  have=$(sed -n 's/^node = "\([^"]*\)".*/\1/p' "$file" | head -1)
+  if [[ -n "$want" && "$have" != "$want" ]]; then
+    echo "→ default Node is ${have:-unset}, pin is ${want}"
+    echo "  This installs ${want}.x alongside and makes it the default ($file)."
+    echo "  Projects that pin their own Node are unaffected. Globals live in the shared"
+    echo "  npm prefix and carry over, but anything with a native addon needs"
+    echo "  reinstalling against the new ABI."
+    if confirm_pin; then
+      sed -i "s/^node = \"[^\"]*\"/node = \"$want\"/" "$file"
+      activate_mise_shims
+      (cd "$HOME" && mise install node)
+      echo "✓ default Node now $(cd "$HOME" && node --version)"
+    else
+      echo "  skipped"
     fi
+  elif [[ -n "$want" ]]; then
+    echo "✓ default Node already at the pinned ${want} ($(cd "$HOME" && activate_mise_shims && node --version 2>/dev/null))"
   fi
 }
 
@@ -515,45 +502,13 @@ update_omz() {
   done
 }
 
-# fnm (re-running its installer replaces the binary in place), then the newest
-# patch of the default major. The replaced patch is uninstalled: it was only ever
-# the default, and projects asking for the major resolve to the new one. Majors are
-# never moved here — that is `--pins`.
-update_node() {
-  if ! activate_fnm; then
-    echo "✓ fnm not installed, skipping"
-    return
-  fi
-  echo "→ Updating fnm"
-  curl -fsSL https://fnm.vercel.app/install | bash -s -- --install-dir "$FNM_DIR" --skip-shell >/dev/null
-  echo "✓ fnm $(fnm --version | awk '{print $2}')"
-
-  local current major latest
-  current="$(fnm_default_version)"
-  if [[ -z "$current" ]]; then
-    echo "✓ no fnm default set, skipping node"
-    return
-  fi
-  major="${current#v}"; major="${major%%.*}"
-  latest="$(fnm ls-remote 2>/dev/null | grep -oE "^v${major}\.[0-9]+\.[0-9]+" | tail -1 || true)"
-  if [[ -z "$latest" || "$latest" == "$current" ]]; then
-    echo "✓ node $current is the latest ${major}.x"
-    return
-  fi
-  echo "→ Updating node $current → $latest"
-  fnm install "$latest"
-  fnm default "$latest"
-  fnm uninstall "$current"
-  echo "✓ node now $latest (fnm default)"
-}
-
 update_npm_globals() {
-  activate_fnm || true
+  activate_mise_shims
   if ! ensure_command npm; then
     echo "✓ npm not found, skipping"
     return
   fi
-  # Machines set up before fnm installed globals with `sudo npm install -g`, so the global
+  # Machines set up before fnm/mise installed globals with `sudo npm install -g`, so the global
   # prefix is root-owned and a bare `npm update -g` dies with EACCES the moment an
   # update is actually available. Only reach for sudo when the prefix really isn't
   # ours — a user-level prefix (npm config set prefix ~/...) must update unelevated,
@@ -618,21 +573,19 @@ TOTAL_STEPS=1  # always: Done
 [[ "$UPDATE_AZD"          == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
 [[ "$UPDATE_DOTNET"       == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
 [[ "$UPDATE_DOTNET_TOOLS" == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
-[[ "$UPDATE_NODE"         == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
 [[ "$UPDATE_PINS"         == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
 [[ "$UPDATE_OMZ"          == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
 [[ "$UPDATE_NPM_GLOBALS"  == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
 [[ "$UPDATE_PIPX"         == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
 
 [[ "$UPDATE_APT"         == "true" ]] && run_step "Updating apt packages"      --skip-apt          update_apt
-[[ "$UPDATE_MISE_TOOLS" == "true" ]] && run_step "Updating CLI tools (mise)" --skip-mise-tools  update_mise_tools
+[[ "$UPDATE_MISE_TOOLS" == "true" ]] && run_step "Updating CLI tools and Node (mise)" --skip-mise-tools  update_mise_tools
 [[ "$UPDATE_ASPIRE"      == "true" ]] && run_step "Updating Aspire CLI"        --skip-aspire       update_aspire
 [[ "$UPDATE_OPENCODE"    == "true" ]] && run_step "Updating OpenCode"          --skip-opencode     update_opencode
 [[ "$UPDATE_T3_CODE"     == "true" ]] && run_step "Updating T3 Code"           --skip-t3-code      update_t3_code
 [[ "$UPDATE_AZD"         == "true" ]] && run_step "Updating azd"              --skip-azd          update_azd
 [[ "$UPDATE_DOTNET"      == "true" ]] && run_step "Updating .NET SDKs"         --skip-dotnet       update_dotnet
 [[ "$UPDATE_DOTNET_TOOLS" == "true" ]] && run_step "Updating .NET global tools" --skip-dotnet-tools update_dotnet_tools
-[[ "$UPDATE_NODE"        == "true" ]] && run_step "Updating fnm and Node"      --skip-node         update_node
 [[ "$UPDATE_PINS"        == "true" ]] && run_step "Reconciling version pins"  "(omit --pins)"     update_pins
 [[ "$UPDATE_OMZ"         == "true" ]] && run_step "Updating oh-my-zsh"          --skip-omz          update_omz
 [[ "$UPDATE_NPM_GLOBALS" == "true" ]] && run_step "Updating global npm packages" --skip-npm-globals update_npm_globals
