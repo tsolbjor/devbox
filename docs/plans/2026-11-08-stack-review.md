@@ -165,7 +165,17 @@ These block or shape other items. All five were decided on 2026-12-20, each with
     today).
 
   Do this before A1: it gives the mise trial a baseline to compare against.
-- [ ] **A5. Make the Windows host the terminal, GUI apps and Azure CLIs (D2).** Decided:
+- [x] **A5. Make the Windows host the terminal, GUI apps and Azure CLIs (D2).** Done
+  2026-12-20:
+  - `InstallNode`, `InstallAspire` and `InstallAzureFunctionsCoreTools` now default to
+    `$false`.
+  - The audit expects a flag-gated winget id only while its flag is on, and reports an
+    existing install as "switched off", with the uninstall command and the flag to set
+    instead. That also fixes a latent bug: turning off *any* flag, `Install7Zip` for
+    instance, used to read as "missing".
+  - `Update-Node` still refreshes an existing fnm, so a machine that keeps it stays
+    current.
+  - Removing `Ensure-Node` itself waits for the A3 split. Original plan: Decided:
   [ADR 0021](../adr/0021-windows-host-is-terminal-gui-and-azure-clis.md). Still to
   implement:
   - Stop installing `Ensure-Node`, Aspire and Functions Core Tools on new machines.

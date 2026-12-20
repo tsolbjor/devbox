@@ -27,12 +27,16 @@ $Config = @{
     UseDelta        = $true    # core.pager + interactive.diffFilter, matching ensure_delta on Ubuntu
   }
   Install7Zip            = $true
-  InstallNode            = $true   # host Node via fnm (per-project versions; see Ensure-Node)
+  # Language toolchains live in WSL; the host is the terminal, GUI apps and the
+  # Azure CLIs (ADR 0021). These stay available for someone who builds on the
+  # host, but are off by default. Turning one off never uninstalls it: the audit
+  # lists an existing install as an extra, with the uninstall command.
+  InstallNode            = $false  # host Node via fnm (per-project versions; see Ensure-Node)
   NodeMajorVersion       = 24      # fnm default — keep in step with NODE_MAJOR_VERSION in setup-ubuntu.sh
   NpmGlobalPrefix        = $null   # npm -g target shared by every Node version; $null = %APPDATA%\npm
   MigrateLegacyNode      = "ask"   # ask | yes | no — move off the Node MSI / nvm-windows (see Ensure-Node)
-  InstallAzureFunctionsCoreTools = $true   # `func` CLI via winget (self-updates on `winget upgrade`)
-  InstallAspire          = $true   # `aspire` CLI via winget (Microsoft.Aspire). Self-contained binary —
+  InstallAzureFunctionsCoreTools = $false  # `func` CLI via winget (self-updates on `winget upgrade`)
+  InstallAspire          = $false  # `aspire` CLI via winget (Microsoft.Aspire). Self-contained binary —
                                    # a .NET SDK is only needed to build/run an AppHost, not to install it.
 
   # Agentic CLIs. All are native builds (Codex's winget package is the Rust
