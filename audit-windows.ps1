@@ -747,10 +747,17 @@ if ($Config.CheckConfigFiles) {
   )
   foreach ($p in $profiles) {
     $content = if (Test-Path $p.Path) { Get-Content $p.Path -Raw } else { "" }
-    if ($setup.Starship.Configure -and $content -notmatch 'starship init') {
+    $starshipManaged = $content -match '(?m)^# --- devbox: starship'
+    if ($setup.Starship.Configure -and $content -notmatch 'starship(\.exe)?[''"]?\s+init') {
       Report-Drift "$($p.Name) profile missing Starship init." @("fix: .\setup-windows.ps1")
+    } elseif ($setup.Starship.Configure -and -not $starshipManaged -and
+              $content -match '(?m)^[ \t]*Invoke-Expression \(&starship init powershell\)[ \t]*\r?$') {
+      Report-Drift "$($p.Name) profile has the unguarded Starship line; every new shell errors if starship goes missing." @(
+        "fix: .\setup-windows.ps1 (swaps it for a guarded block in place)"
+      )
     }
     $blocks = @(
+      @{ Enabled = $setup.Starship.Configure -and $starshipManaged; Marker = "starship"; Label = "Starship"; Func = "Ensure-StarshipPowerShell" }
       @{ Enabled = $setup.ConfigurePwshExtras; Marker = "PSReadLine predictions"; Label = "PSReadLine/PSFzf"; Func = "Ensure-PowerShellExperience" }
       @{ Enabled = $setup.ShowCwdInTabTitle;   Marker = "tab title";              Label = "tab-title";        Func = "Ensure-ShellTabTitle" }
       @{ Enabled = $setup.InstallNode;         Marker = "fnm";                    Label = "fnm";              Func = "Ensure-Node" }

@@ -759,32 +759,34 @@ function Ensure-StarshipPowerShell {
     }
   }
 
-  $docs = [Environment]::GetFolderPath("MyDocuments")
-  $targets = @(
-    @{ Profile = Join-Path $docs "WindowsPowerShell\Microsoft.PowerShell_profile.ps1"; Exe = "powershell" }
-    @{ Profile = Join-Path $docs "PowerShell\Microsoft.PowerShell_profile.ps1";        Exe = "pwsh" }
-  )
+  # A guarded managed block: the bare init line that earlier runs appended broke
+  # every new shell once starship was missing (stack review B13). That line is
+  # swapped for the block where it stands, because the mise block has to stay
+  # below it: mise wraps the prompt function Starship defines.
+  $snippet = @'
+# --- devbox: starship ---
+if (Get-Command starship -ErrorAction SilentlyContinue) {
+  Invoke-Expression (&starship init powershell)
+}
+# --- end devbox block ---
+'@
+  $legacyLine = [regex]'(?m)^[ \t]*Invoke-Expression \(&starship init powershell\)[ \t]*\r?$'
 
-  foreach ($t in $targets) {
-    if (-not (Test-Command $t.Exe)) { continue }
-
-    $dir = Split-Path $t.Profile
-    if (-not (Test-Path $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
-
+  foreach ($t in Get-PowerShellProfileTargets) {
     $content = if (Test-Path $t.Profile) { Get-Content $t.Profile -Raw } else { "" }
-    if ($content -match "starship init") {
-      Write-Host "✓ starship already in: $($t.Profile)" -ForegroundColor Green
+    $managed = $content -match '(?m)^# --- devbox: starship'
+    if (-not $managed -and $legacyLine.IsMatch($content)) {
+      Write-Host "→ Replacing the unguarded Starship line with a managed block in: $($t.Profile)" -ForegroundColor Cyan
+      $updated = $legacyLine.Replace($content, { param($m) $snippet.Trim() }, 1)
+      Set-Content -Path $t.Profile -Value $updated.TrimEnd() -Encoding UTF8
+      Write-Host "✓ starship configured in: $($t.Profile)" -ForegroundColor Green
       continue
     }
-
-    $initLine = 'Invoke-Expression (&starship init powershell)'
-    Write-Host "→ Adding starship to: $($t.Profile)" -ForegroundColor Cyan
-    if ($content) {
-      Add-Content -Path $t.Profile -Value "`n$initLine" -Encoding UTF8
-    } else {
-      Set-Content -Path $t.Profile -Value $initLine -Encoding UTF8
+    if (-not $managed -and $content -match 'starship(\.exe)?[''"]?\s+init') {
+      Write-Host "✓ starship initialised by your own line in: $($t.Profile)" -ForegroundColor Green
+      continue
     }
-    Write-Host "✓ starship configured in: $($t.Profile)" -ForegroundColor Green
+    Set-ManagedProfileBlock -Path $t.Profile -Marker "starship" -Snippet $snippet -Label "starship"
   }
 }
 

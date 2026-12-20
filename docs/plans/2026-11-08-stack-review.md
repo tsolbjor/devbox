@@ -232,7 +232,11 @@ These block or shape other items. All five were decided on 2026-12-20, each with
   `Save-IgnoreList` (`audit-windows.ps1:280-305`) splices one person's apps into the
   committed script and wipes the comments inside `Ignore`. Fix: a gitignored
   `audit-windows.local.psd1`, merged over the shared list.
-- [ ] **B13. The Starship profile line isn't guarded.** It is a raw appended
+- [x] **B13. The Starship profile line isn't guarded.** Done 2026-12-20: there is now a
+  `devbox: starship` managed block with a `Get-Command` guard. The old raw line is
+  swapped for the block where it stands, so it stays above mise. A user's own init line
+  is left alone. The audit reports an unguarded line and an outdated block. Tested on
+  5.1 and 7: a rerun is quiet. Original finding: it was a raw appended
   `Invoke-Expression (&starship init powershell)` (`setup-windows.ps1:780-785`), with a
   marker-only check at `:775`. If Starship failed to install, every new pwsh shell
   errors. Fix: a `Set-ManagedProfileBlock` with a `Get-Command` guard. It must stay
