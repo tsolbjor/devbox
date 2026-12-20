@@ -772,6 +772,31 @@ if ($Config.CheckConfigFiles) {
         $defName = if ($defProfile -and $defProfile.PSObject.Properties["name"]) { $defProfile.name } else { $defGuid }
         if ($defName -ne $setup.UbuntuDistroName) { $bad += "defaultProfile=$defName (want $($setup.UbuntuDistroName))" }
       }
+      # The pinned profiles (WSL, then pwsh): first in newTabMenu and, with
+      # StartupTabs, the startup tabs. Profiles not generated yet are skipped, as in setup.
+      $wtList = @(& $get $wts @("profiles", "list")) | Where-Object { $_ -and $_.PSObject.Properties["name"] -and $_.PSObject.Properties["guid"] }
+      $pinned = @()
+      $pinNames = @()
+      if ($wtc.DefaultProfileWsl) { $pinNames += $setup.UbuntuDistroName }
+      if ($wtc.PwshProfile) { $pinNames += $wtc.PwshProfile }
+      foreach ($n in $pinNames) {
+        $p = $wtList | Where-Object { $_.name -eq $n -and -not ($_.PSObject.Properties["hidden"] -and $_.hidden) } | Select-Object -First 1
+        if ($p) { $pinned += $p }
+      }
+      if ($wtc.PwshProfile -and $pinned) {
+        $menu = @(& $get $wts @("newTabMenu")) | Where-Object { $_ }
+        for ($i = 0; $i -lt $pinned.Count; $i++) {
+          $e = if ($i -lt $menu.Count) { $menu[$i] } else { $null }
+          $ok = $e -and $e.PSObject.Properties["type"] -and $e.type -eq "profile" -and
+                $e.PSObject.Properties["profile"] -and @($pinned[$i].guid, $pinned[$i].name) -contains $e.profile
+          if (-not $ok) { $bad += "newTabMenu does not start with $(($pinned | ForEach-Object name) -join ', ')"; break }
+        }
+      }
+      if ($wtc.StartupTabs -and $pinned.Count -ge 2) {
+        $wantActions = (@($pinned | ForEach-Object { "new-tab -p `"$($_.guid)`"" }) + "focus-tab -t 0") -join " ; "
+        $haveActions = & $get $wts @("startupActions")
+        if ("$haveActions" -cne $wantActions) { $bad += "startupActions=$haveActions (want tabs $(($pinned | ForEach-Object name) -join ' + '))" }
+      }
       if ($bad) {
         Report-Drift "Windows Terminal settings drifted ($wtPath): $($bad -join '; ')" @(
           "fix: .\setup-windows.ps1 (merges these keys, keeps the rest)",

@@ -162,6 +162,9 @@ $Config = @{
   WindowsTerminal = @{
     Configure         = $true
     DefaultProfileWsl = $true            # new tabs open the UbuntuDistroName profile (defaultProfile)
+    PwshProfile       = "PowerShell"     # pwsh 7's generated profile, by name: pinned in the new-tab menu after
+                                         # the WSL one (newTabMenu; the rest follow). $null leaves the menu alone
+    StartupTabs       = $true            # a new window opens the WSL and the PwshProfile tab, WSL focused (startupActions)
     # profiles.defaults, so every profile gets them:
     FontFace          = $null            # $null = the first registered NerdFont.FaceCandidates face
     FontSize          = 12
@@ -988,20 +991,62 @@ function Ensure-WindowsTerminalSettings {
       }
     }
 
-    if ($WtConfig.DefaultProfileWsl) {
-      # Windows Terminal generates a profile per WSL distro and writes it into
-      # profiles.list; match it by name, as its GUID is derived, not fixed.
-      $list = @()
-      $profilesNow = $settings.PSObject.Properties["profiles"]
-      if ($profilesNow -and $profilesNow.Value.PSObject.Properties["list"]) { $list = @($profilesNow.Value.list) }
-      $wslProfile = $list | Where-Object {
-        $_.PSObject.Properties["name"] -and $_.name -eq $WslDistro -and
+    # Windows Terminal generates a profile per WSL distro and per pwsh install and
+    # writes it into profiles.list; match them by name, as their GUIDs are derived.
+    $list = @()
+    $profilesNow = $settings.PSObject.Properties["profiles"]
+    if ($profilesNow -and $profilesNow.Value.PSObject.Properties["list"]) { $list = @($profilesNow.Value.list) }
+    $findProfile = {
+      param([string]$Name)
+      $list | Where-Object {
+        $_.PSObject.Properties["name"] -and $_.name -eq $Name -and $_.PSObject.Properties["guid"] -and
         -not ($_.PSObject.Properties["hidden"] -and $_.hidden)
       } | Select-Object -First 1
+    }
+
+    # Pinned in this order at the top of the new-tab menu, and opened as the startup tabs.
+    $pinned = @()
+    if ($WtConfig.DefaultProfileWsl) {
+      $wslProfile = & $findProfile $WslDistro
       if (-not $wslProfile) {
         Write-Warning "No visible '$WslDistro' profile in $path yet (Windows Terminal adds it once the distro exists). Rerun to make it the default."
-      } elseif (Set-JsonPathValue -Obj $settings -Path @("defaultProfile") -Value $wslProfile.guid) {
-        $changed += "defaultProfile=$WslDistro"
+      } else {
+        $pinned += $wslProfile
+        if (Set-JsonPathValue -Obj $settings -Path @("defaultProfile") -Value $wslProfile.guid) {
+          $changed += "defaultProfile=$WslDistro"
+        }
+      }
+    }
+    if ($WtConfig.PwshProfile) {
+      $pwshProfile = & $findProfile $WtConfig.PwshProfile
+      if ($pwshProfile) { $pinned += $pwshProfile }
+      else { Write-Warning "No visible '$($WtConfig.PwshProfile)' profile in $path (Windows Terminal adds it once PowerShell 7 is installed). Rerun to pin it." }
+    }
+
+    if ($WtConfig.PwshProfile -and $pinned) {
+      # Merge, not replace: drop entries for the pinned profiles wherever they sit
+      # (by GUID or name), put them first, keep the user's other entries after.
+      # No newTabMenu means Windows Terminal's default, a lone remainingProfiles.
+      $ids = @($pinned | ForEach-Object { $_.guid; $_.name })
+      $menuProp = $settings.PSObject.Properties["newTabMenu"]
+      $current = if ($menuProp -and $menuProp.Value) { @($menuProp.Value) } else { @([PSCustomObject]@{ type = "remainingProfiles" }) }
+      $rest = @($current | Where-Object {
+        -not ($_.PSObject.Properties["type"] -and $_.type -eq "profile" -and
+              $_.PSObject.Properties["profile"] -and $ids -contains $_.profile)
+      })
+      $menu = [object[]](@($pinned | ForEach-Object { [PSCustomObject]@{ type = "profile"; profile = $_.guid } }) + $rest)
+      $before = if ($menuProp) { ConvertTo-Json -InputObject @($menuProp.Value) -Depth 16 -Compress } else { "" }
+      if ((ConvertTo-Json -InputObject $menu -Depth 16 -Compress) -cne $before) {
+        $settings | Add-Member -NotePropertyName newTabMenu -NotePropertyValue $menu -Force
+        $changed += "newTabMenu=$(($pinned | ForEach-Object name) -join ',')"
+      }
+    }
+
+    if ($WtConfig.StartupTabs -and $pinned.Count -ge 2) {
+      # The first tab gets focus back: Windows Terminal focuses the last one opened.
+      $actions = (@($pinned | ForEach-Object { "new-tab -p `"$($_.guid)`"" }) + "focus-tab -t 0") -join " ; "
+      if (Set-JsonPathValue -Obj $settings -Path @("startupActions") -Value $actions) {
+        $changed += "startupActions=$(($pinned | ForEach-Object name) -join '+')"
       }
     }
 

@@ -32,6 +32,12 @@ keys for Windows Terminal. What actually mattered was a handful of keys.
     Terminal generates its GUID;
   - in `profiles.defaults`: the Nerd Font face and size, colour scheme, cursor shape,
     bell style and scrollback, the values the WezTerm config used to set.
+  - `newTabMenu`: the WSL profile, then pwsh 7's (`PwshProfile`, by name), pinned at
+    the top by GUID. This is a merge: entries for those two profiles are moved, and
+    every other entry stays after them (no menu at all counts as a lone
+    `remainingProfiles`).
+  - `startupActions` (`StartupTabs`): a new window opens both as tabs, with the WSL
+    one focused. This replaces the dev layout WezTerm used to give.
   - A `$null` key is left alone. Nothing happens until Windows Terminal has written its
     file on first launch. A changed file is backed up to `settings.json.devbox.bak`
     first, because rewriting it drops any comments.
@@ -56,8 +62,8 @@ keys for Windows Terminal. What actually mattered was a handful of keys.
 
 ## Consequences
 
-- The dev layout (Ctrl+Shift+3) and WezTerm's custom keys have no replacement. Windows
-  Terminal's own keys are in the cheatsheet.
+- The startup tabs (WSL + pwsh) stand in for the dev layout (Ctrl+Shift+3); WezTerm's
+  custom keys have no replacement. Windows Terminal's own keys are in the cheatsheet.
 - Windows PowerShell 5.1 cannot parse a `settings.json` with `//` comments. Setup and
   audit then warn and skip that file, and pwsh 7 handles it.
 - Someone who changes one of the merged keys in Windows Terminal's Settings UI gets it
