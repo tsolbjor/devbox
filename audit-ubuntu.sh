@@ -543,8 +543,18 @@ if [[ "$CHECK_PINS" == "true" ]]; then
   fi
 
   want_kubectl=$(setup_pin KUBECTL_VERSION)
-  if [[ -n "$want_kubectl" ]] && command -v kubectl >/dev/null 2>&1; then
-    have=$(kubectl version --client 2>/dev/null | grep -oE 'v[0-9]+\.[0-9]+' | head -1)
+  # Only a kubectl inside the distro counts: on WSL, Rancher Desktop's Windows
+  # copy under /mnt/c is on PATH as well, and setup used to skip on it (B5).
+  kubectl_bin=$(type -aP kubectl 2>/dev/null | grep -v '^/mnt/' | head -1 || true)
+  if [[ -n "$want_kubectl" && -z "$kubectl_bin" ]]; then
+    if command -v kubectl >/dev/null 2>&1; then
+      report_drift "kubectl: only a Windows copy on PATH ($(command -v kubectl)), none in the distro" \
+        "fix: bash setup-ubuntu.sh   (installs the pinned ${want_kubectl} from the Kubernetes apt repo)"
+    else
+      report_drift "kubectl not installed" "fix: bash setup-ubuntu.sh"
+    fi
+  elif [[ -n "$want_kubectl" ]]; then
+    have=$("$kubectl_bin" version --client 2>/dev/null | grep -oE 'v[0-9]+\.[0-9]+' | head -1)
     [[ "$have" == "$want_kubectl" ]] \
       && report_ok "kubectl ${want_kubectl} installed." \
       || pin_drift "kubectl" "$want_kubectl" "${have:-unknown}"

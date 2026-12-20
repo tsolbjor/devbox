@@ -154,7 +154,11 @@ These block or shape other items. All five were decided on 2026-12-20, each with
   GitHub lookup skips the rest of the refresh. Each step already runs in its own
   subshell, so continuing is safe. Fix it inside `run_step`: record the failure, carry
   on, and exit non-zero at the end, as the Windows scripts do.
-- [ ] **B5. kubectl is never installed on WSL.** `ensure_kubectl`
+- [x] **B5. kubectl is never installed on WSL.** Done 2026-12-20: setup, `--pins` and
+  the audit count only a kubectl inside the distro (`linux_command_path` ignores
+  `/mnt/`). `--pins` also leaves a kubectl that apt didn't install alone, and the audit
+  reports "only a Windows copy". Confirmed on a real WSL machine, where only Rancher's
+  copy was on PATH. `ensure_kubectl`
   (`setup-ubuntu.sh:399-403`) skips when any `kubectl` is on PATH, and Rancher
   Desktop's `/mnt/c/...` copy always is. Two consequences:
   - The audit (`audit-ubuntu.sh:545-555`) reports pin drift forever.

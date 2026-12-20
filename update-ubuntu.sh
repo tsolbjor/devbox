@@ -764,10 +764,25 @@ update_pins() {
   # Parsed, not duplicated: the pin lives in setup-ubuntu.sh alone.
   setup_pin() { grep -m1 "^${1}=" "$setup" | sed -e 's/^[^:]*:-//' -e 's/}.*//'; }
 
-  local want have
+  local want have kubectl_bin
   # --- kubectl ---
+  # Only a kubectl inside the distro counts. On WSL, Rancher Desktop's Windows
+  # copy under /mnt/c is on PATH too; reading its version made --pins "upgrade"
+  # an apt package that was never installed and report success (B5).
   want=$(setup_pin KUBECTL_VERSION || true)
-  have=$(kubectl version --client 2>/dev/null | grep -oE 'v[0-9]+\.[0-9]+' | head -1 || true)
+  kubectl_bin=$(type -aP kubectl 2>/dev/null | grep -v '^/mnt/' | head -1 || true)
+  have=""
+  if [[ -z "$kubectl_bin" ]]; then
+    if ensure_command kubectl; then
+      echo "⚠ only a Windows kubectl is on PATH ($(command -v kubectl)) — run bash setup-ubuntu.sh to install the pinned ${want}"
+    else
+      echo "✓ kubectl not installed, skipping (bash setup-ubuntu.sh installs it)"
+    fi
+  elif ! dpkg-query -W -f='${Status}' kubectl 2>/dev/null | grep -q 'install ok installed'; then
+    echo "⚠ ${kubectl_bin} is not from the Kubernetes apt repo — leaving it as it is"
+  else
+    have=$("$kubectl_bin" version --client 2>/dev/null | grep -oE 'v[0-9]+\.[0-9]+' | head -1 || true)
+  fi
   if [[ -n "$want" && -n "$have" && "$have" != "$want" ]]; then
     echo "→ kubectl ${have} installed, pin is ${want}"
     echo "  This rewrites /etc/apt/sources.list.d/kubernetes.list and its keyring,"
@@ -782,7 +797,7 @@ update_pins() {
         | sudo tee /etc/apt/sources.list.d/kubernetes.list > /dev/null
       sudo apt-get update -y
       sudo apt-get install -y --only-upgrade kubectl
-      echo "✓ kubectl now $(kubectl version --client 2>/dev/null | grep -oE 'v[0-9]+\.[0-9]+\.[0-9]+' | head -1)"
+      echo "✓ kubectl now $("$kubectl_bin" version --client 2>/dev/null | grep -oE 'v[0-9]+\.[0-9]+\.[0-9]+' | head -1)"
     else
       echo "  skipped"
     fi

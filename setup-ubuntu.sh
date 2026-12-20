@@ -396,9 +396,18 @@ gh_latest_tag() {
   printf '%s\n' "$tag"
 }
 
+# The first copy of a command on PATH that lives in the distro itself. On WSL
+# the Windows PATH is appended, and Rancher Desktop puts Linux builds of kubectl
+# and helm under /mnt/c/.../resources/linux/bin. Counting that copy as installed
+# meant the pinned kubectl was never installed in WSL (stack review B5).
+linux_command_path() {
+  type -aP "$1" 2>/dev/null | grep -v '^/mnt/' | head -1 | grep .
+}
+
 ensure_kubectl() {
-  if ensure_command kubectl; then
-    echo "✓ kubectl already installed"
+  local existing
+  if existing=$(linux_command_path kubectl); then
+    echo "✓ kubectl already installed ($existing)"
     return
   fi
   echo "→ Installing kubectl (${KUBECTL_VERSION})"
