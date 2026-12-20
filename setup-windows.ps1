@@ -165,6 +165,10 @@ $Config = @{
     PwshProfile       = "PowerShell"     # pwsh 7's generated profile, by name: pinned in the new-tab menu after
                                          # the WSL one (newTabMenu; the rest follow). $null leaves the menu alone
     StartupTabs       = $true            # a new window opens the WSL and the PwshProfile tab, WSL focused (startupActions)
+    PruneStaleWslProfiles = $true        # delete WSL profiles whose distro is gone (Rancher Desktop re-registers
+                                         # its distros under new IDs, and every old profile stays in the menu)
+    HideOtherProfiles = $false           # hide every profile but the WSL and PwshProfile ones from the menu
+                                         # ("hidden": true; they keep working, unhide one in Settings)
     # profiles.defaults, so every profile gets them:
     FontFace          = $null            # $null = the first registered NerdFont.FaceCandidates face
     FontSize          = 12
@@ -936,6 +940,36 @@ function Set-JsonPathValue {
   return $true
 }
 
+# The WSL profiles in a Windows Terminal profiles.list whose distro is no longer
+# registered. Two generators write them:
+#   - WSL itself ("source": "Microsoft.WSL") writes a fragment per distro, named
+#     by the profile GUID and derived from the distro's registration ID, so a
+#     re-registered distro (Rancher Desktop on upgrade or reset) gets a new GUID
+#     under the same name. Stale = no fragment file with that GUID any more.
+#   - Windows Terminal's own ("Windows.Terminal.Wsl") derives the GUID from the
+#     name. Stale = no registered distro with that name.
+# Without the evidence for a generator (no fragment folder, no Lxss key) nothing
+# of that generator counts as stale. Shared with the audit, which copies it.
+function Get-StaleWslTerminalProfiles {
+  param($List)
+  $fragmentDirs = @(
+    (Join-Path $env:LOCALAPPDATA "Microsoft\Windows Terminal\Fragments\Microsoft.WSL"),
+    (Join-Path $env:ProgramData "Microsoft\Windows Terminal\Fragments\Microsoft.WSL")
+  ) | Where-Object { Test-Path $_ }
+  $fragmentGuids = @($fragmentDirs | ForEach-Object { Get-ChildItem $_ -Filter *.json } | ForEach-Object BaseName)
+  $lxss = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss"
+  $distros = if (Test-Path $lxss) {
+    @(Get-ChildItem $lxss | ForEach-Object { $_.GetValue("DistributionName") } | Where-Object { $_ })
+  } else { $null }
+
+  @($List) | Where-Object {
+    $_ -and $_.PSObject.Properties["source"] -and $_.PSObject.Properties["guid"] -and $_.PSObject.Properties["name"]
+  } | Where-Object {
+    ($_.source -eq "Microsoft.WSL" -and $fragmentDirs -and $fragmentGuids -notcontains $_.guid) -or
+    ($_.source -eq "Windows.Terminal.Wsl" -and $null -ne $distros -and $distros -notcontains $_.name)
+  }
+}
+
 # Windows Terminal ships with Windows 11, so this installs nothing: it merges the
 # keys in $Config.WindowsTerminal into settings.json the way the Rancher Desktop
 # settings are merged, keeping everything else. ADR 0026.
@@ -996,6 +1030,19 @@ function Ensure-WindowsTerminalSettings {
     $list = @()
     $profilesNow = $settings.PSObject.Properties["profiles"]
     if ($profilesNow -and $profilesNow.Value.PSObject.Properties["list"]) { $list = @($profilesNow.Value.list) }
+
+    # Before the name lookups below: a stale profile can share its name with the
+    # live one. Deleting is enough here, as nothing generates these any more.
+    if ($WtConfig.PruneStaleWslProfiles -and $list) {
+      $stale = @(Get-StaleWslTerminalProfiles -List $list)
+      if ($stale) {
+        $staleGuids = @($stale | ForEach-Object guid)
+        $list = @($list | Where-Object { -not ($_.PSObject.Properties["guid"] -and $staleGuids -contains $_.guid) })
+        $profilesNow.Value.list = [object[]]$list
+        $changed += "removed $($stale.Count) stale WSL profile(s): $((@($stale | ForEach-Object name) | Sort-Object -Unique) -join ', ')"
+      }
+    }
+
     $findProfile = {
       param([string]$Name)
       $list | Where-Object {
@@ -1021,6 +1068,26 @@ function Ensure-WindowsTerminalSettings {
       $pwshProfile = & $findProfile $WtConfig.PwshProfile
       if ($pwshProfile) { $pinned += $pwshProfile }
       else { Write-Warning "No visible '$($WtConfig.PwshProfile)' profile in $path (Windows Terminal adds it once PowerShell 7 is installed). Rerun to pin it." }
+    }
+
+    if ($WtConfig.HideOtherProfiles) {
+      # Only once every profile to keep was found: otherwise this would hide the
+      # whole menu on a machine where the distro or pwsh has no profile yet.
+      $keepCount = @($WtConfig.DefaultProfileWsl, $WtConfig.PwshProfile | Where-Object { $_ }).Count
+      if ($pinned.Count -lt $keepCount -or $pinned.Count -eq 0) {
+        Write-Warning "Not hiding other Windows Terminal profiles in ${path}: the profiles to keep are not all there yet. Rerun later."
+      } else {
+        # "hidden", not deleted: Windows Terminal re-adds a generated profile whose entry is gone.
+        $keepGuids = @($pinned | ForEach-Object guid)
+        $hid = @()
+        foreach ($p in $list) {
+          if (-not $p.PSObject.Properties["guid"] -or $keepGuids -contains $p.guid) { continue }
+          if ($p.PSObject.Properties["hidden"] -and $p.hidden -eq $true) { continue }
+          if ($p.PSObject.Properties["hidden"]) { $p.hidden = $true } else { $p | Add-Member -NotePropertyName hidden -NotePropertyValue $true }
+          $hid += $p.PSObject.Properties["name"]?.Value ?? $p.guid
+        }
+        if ($hid) { $changed += "hid $($hid.Count) profile(s): $($hid -join ', ')" }
+      }
     }
 
     if ($WtConfig.PwshProfile -and $pinned) {

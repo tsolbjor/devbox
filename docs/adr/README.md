@@ -45,3 +45,4 @@ Work that is planned but not yet decided or built belongs in [../plans/](../plan
 | [0025](0025-kubectl-follows-its-pin-through-mise.md) | kubectl follows its pin through mise; a setup rerun moves it (supersedes the kubectl point of 0011) | Accepted | 2026-12-20 |
 | [0026](0026-remove-wezterm.md) | Remove WezTerm; configure Windows Terminal by merging keys into its settings.json (supersedes the WezTerm point of 0023) | Accepted | 2026-12-20 |
 | [0027](0027-pwsh-7-required.md) | Require pwsh 7 for every Windows script but the bootstrap; manage only the pwsh profile | Accepted | 2026-12-20 |
+| [0028](0028-windows-terminal-profile-menu.md) | Pin Ubuntu and pwsh in Windows Terminal; delete stale WSL profiles, only hide the rest | Accepted | 2026-12-20 |

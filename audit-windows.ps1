@@ -797,6 +797,28 @@ if ($Config.CheckConfigFiles) {
         $haveActions = & $get $wts @("startupActions")
         if ("$haveActions" -cne $wantActions) { $bad += "startupActions=$haveActions (want tabs $(($pinned | ForEach-Object name) -join ' + '))" }
       }
+      if ($wtc.PruneStaleWslProfiles) {
+        # Same rule as Get-StaleWslTerminalProfiles in setup: a WSL-written profile
+        # without its fragment, or a Terminal-generated one without its distro.
+        $fragDirs = @(
+          (Join-Path $env:LOCALAPPDATA "Microsoft\Windows Terminal\Fragments\Microsoft.WSL"),
+          (Join-Path $env:ProgramData "Microsoft\Windows Terminal\Fragments\Microsoft.WSL")
+        ) | Where-Object { Test-Path $_ }
+        $fragGuids = @($fragDirs | ForEach-Object { Get-ChildItem $_ -Filter *.json } | ForEach-Object BaseName)
+        $lxss = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss"
+        $distros = if (Test-Path $lxss) { @(Get-ChildItem $lxss | ForEach-Object { $_.GetValue("DistributionName") } | Where-Object { $_ }) } else { $null }
+        $stale = @($wtList | Where-Object {
+          $_.PSObject.Properties["source"] -and (
+            ($_.source -eq "Microsoft.WSL" -and $fragDirs -and $fragGuids -notcontains $_.guid) -or
+            ($_.source -eq "Windows.Terminal.Wsl" -and $null -ne $distros -and $distros -notcontains $_.name))
+        })
+        if ($stale) { $bad += "$($stale.Count) stale WSL profile(s) whose distro is gone: $((@($stale | ForEach-Object name) | Sort-Object -Unique) -join ', ')" }
+      }
+      if ($wtc.HideOtherProfiles -and $pinned) {
+        $keepGuids = @($pinned | ForEach-Object guid)
+        $shown = @($wtList | Where-Object { $keepGuids -notcontains $_.guid -and -not ($_.PSObject.Properties["hidden"] -and $_.hidden) })
+        if ($shown) { $bad += "profiles not hidden: $(($shown | ForEach-Object name) -join ', ')" }
+      }
       if ($bad) {
         Report-Drift "Windows Terminal settings drifted ($wtPath): $($bad -join '; ')" @(
           "fix: .\setup-windows.ps1 (merges these keys, keeps the rest)",
