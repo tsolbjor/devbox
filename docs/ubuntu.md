@@ -60,6 +60,7 @@ After the script finishes it prints your SSH public key and next steps.
 | Languages | .NET SDK (10 LTS, newest feature band, in `~/.dotnet` — Ubuntu's apt feed stops at 1xx), Aspire CLI, `dotnet outdated` (NuGet's `ncu`), Python (venv/pip/pipx/uv) |
 | Azure | Azure Developer CLI (`azd`) — provisions and deploys an Aspire AppHost |
 | Kubernetes | kubectl, helm, k9s, kubectx, kubens, stern, kubelogin (Entra auth for AKS); a kubeconfig per folder via mise (below) |
+| Where tools come from | apt for the base, mise for the single-binary CLIs (kubelogin, kubectx/kubens, k9s, stern, starship, zoxide, delta, lazygit, glow, yq, sops, yazi, atuin — listed in the generated `~/.config/mise/conf.d/devbox.toml`, downloads verified against the aqua registry's checksums and attestations). Your own global mise tools go in `~/.config/mise/config.toml` |
 | Per-folder env | mise (`mise.toml` `[env]`, the devbox convention, same as pwsh); direnv for repos that ship their own `.envrc` |
 | Azure | Azure CLI (Microsoft's apt repo, extensions in one shared `AZURE_EXTENSION_DIR`), `azd` signing in through az; an az login per folder via mise (below) |
 | Containers | verifies docker answers — on WSL, that Rancher Desktop's docker is wired in |

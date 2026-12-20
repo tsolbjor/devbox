@@ -73,6 +73,11 @@ fi
 if [[ -x "$DOTNET_INSTALL_DIR/dotnet" ]]; then
   export DOTNET_ROOT="$DOTNET_INSTALL_DIR" PATH="$DOTNET_INSTALL_DIR:$PATH"
 fi
+# And mise's shims, which the generated rc puts first: the CLI tools come from
+# mise (ADR 0020), and every check below should see the copy a shell sees.
+MISE_SHIMS="${MISE_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/mise}/shims"
+MISE_TOOLS_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/mise/conf.d/devbox.toml"
+[[ -d "$MISE_SHIMS" ]] && export PATH="$MISE_SHIMS:$PATH"
 
 drift=0
 section() { printf '\n=== %s ===\n' "$1"; }
@@ -143,6 +148,58 @@ if [[ "$CHECK_CLIS" == "true" ]]; then
     fi
   done
   [[ $missing -eq 0 ]] && report_ok "All ${#EXPECTED_CMDS[@]} expected CLIs present."
+fi
+
+# ---------- CLI tools from mise ----------
+# The file is rendered by `setup-ubuntu.sh --render-mise`, so it is diffed, not
+# parsed. Each tool line ends in a comment naming its binaries, which the shadow
+# check uses: a copy earlier on PATH than mise's (one an older setup put in
+# /usr/local/bin, say) is what a script would run.
+if [[ "$CHECK_CLIS" == "true" ]]; then
+  section "CLI tools (mise)"
+  mise_expected="$(bash "$SETUP" --render-mise 2>/dev/null)"
+  mapfile -t mise_bins < <(sed -n 's/^"[^"]*" = "[^"]*"  # //p' <<<"$mise_expected" | tr ' ' '\n' | grep .)
+  if [[ ${#mise_bins[@]} -eq 0 ]]; then
+    report_ok "No CLI tools from mise enabled in setup-ubuntu.sh."
+  elif ! command -v mise >/dev/null 2>&1; then
+    report_drift "mise is not installed, and setup-ubuntu.sh installs ${#mise_bins[@]} CLI tools through it." \
+      "fix: bash setup-ubuntu.sh   (INSTALL_MISE=true)"
+  else
+    mise_ok=true
+    if [[ ! -f "$MISE_TOOLS_FILE" ]]; then
+      report_drift "$MISE_TOOLS_FILE missing — the CLI tools still come from the hand-written installers." "fix: bash setup-ubuntu.sh"
+      mise_ok=false
+    elif ! cmp -s <(printf '%s\n' "$mise_expected") "$MISE_TOOLS_FILE"; then
+      report_drift "$MISE_TOOLS_FILE differs from what setup-ubuntu.sh generates (edited, or setup changed since)." \
+        "see:  diff <(bash setup-ubuntu.sh --render-mise) $MISE_TOOLS_FILE" \
+        "fix:  bash setup-ubuntu.sh — it rewrites the file; your own tools go in ~/.config/mise/config.toml"
+      mise_ok=false
+    fi
+    if [[ -f "$MISE_TOOLS_FILE" ]]; then
+      mise_missing=$(cd "$HOME" && mise ls --missing --json 2>/dev/null \
+        | jq -r --arg f "$MISE_TOOLS_FILE" 'to_entries[] | select(any(.value[]; .source.path == $f)) | .key' | paste -sd' ' - || true)
+      if [[ -n "$mise_missing" ]]; then
+        report_drift "mise tools not installed: $mise_missing" "fix: bash setup-ubuntu.sh"
+        mise_ok=false
+      fi
+    fi
+    for bin in "${mise_bins[@]}"; do
+      got=$(command -v "$bin" 2>/dev/null || true)
+      [[ -z "$got" || "$got" == "$MISE_SHIMS/"* ]] && continue
+      want=$(cd "$HOME" && mise which "$bin" 2>/dev/null || true)
+      [[ -n "$want" && "$got" == "$want" ]] && continue
+      report_drift "$bin on PATH is $got, not mise's${want:+ ($want)}." \
+        "fix: bash setup-ubuntu.sh   (removes the copies earlier setups wrote; remove any other yourself)"
+      mise_ok=false
+    done
+    [[ "$mise_ok" == "true" ]] && report_ok "${#mise_bins[@]} CLI tools from mise, as setup-ubuntu.sh lists them."
+    mise_outdated=$(cd "$HOME" && mise outdated --json 2>/dev/null \
+      | jq -r --arg f "$MISE_TOOLS_FILE" 'to_entries[] | select(.value.source.path == $f) | "\(.key) \(.value.current) → \(.value.latest)"' 2>/dev/null || true)
+    if [[ -n "$mise_outdated" ]]; then
+      while IFS= read -r line; do report_info "newer release: $line"; done <<<"$mise_outdated"
+      report_info "bash update-ubuntu.sh moves them (mise upgrade)."
+    fi
+  fi
 fi
 
 # ---------- T3 Code (WSL) ----------

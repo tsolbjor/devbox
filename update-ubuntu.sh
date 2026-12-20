@@ -6,22 +6,11 @@ set -euo pipefail
 # =========================
 
 UPDATE_APT="${UPDATE_APT:-true}"
-UPDATE_STARSHIP="${UPDATE_STARSHIP:-true}"
-UPDATE_ZOXIDE="${UPDATE_ZOXIDE:-true}"
-UPDATE_DELTA="${UPDATE_DELTA:-true}"
-UPDATE_LAZYGIT="${UPDATE_LAZYGIT:-true}"
-UPDATE_STERN="${UPDATE_STERN:-true}"
-UPDATE_GLOW="${UPDATE_GLOW:-true}"
-UPDATE_YQ="${UPDATE_YQ:-true}"
-UPDATE_SOPS="${UPDATE_SOPS:-true}"
-UPDATE_YAZI="${UPDATE_YAZI:-true}"
-UPDATE_ATUIN="${UPDATE_ATUIN:-true}"
+UPDATE_MISE_TOOLS="${UPDATE_MISE_TOOLS:-true}"       # `mise upgrade` of the CLI tools setup lists in
+                                                     # ~/.config/mise/conf.d/devbox.toml (k9s, starship, …)
 UPDATE_ASPIRE="${UPDATE_ASPIRE:-true}"               # aspire CLI (re-runs the aspire.dev installer)
 UPDATE_OPENCODE="${UPDATE_OPENCODE:-true}"           # OpenCode (re-runs the opencode.ai installer)
 UPDATE_T3_CODE="${UPDATE_T3_CODE:-true}"             # T3 Code (`t3 update`, then prunes the replaced version)
-UPDATE_K9S="${UPDATE_K9S:-true}"
-UPDATE_KUBECTX="${UPDATE_KUBECTX:-true}"
-UPDATE_KUBELOGIN="${UPDATE_KUBELOGIN:-true}"
 UPDATE_AZD="${UPDATE_AZD:-true}"                     # azd CLI (re-runs the Microsoft installer)
 UPDATE_DOTNET="${UPDATE_DOTNET:-true}"               # each SDK major in DOTNET_INSTALL_DIR to its newest band/patch
 DOTNET_INSTALL_DIR="${DOTNET_INSTALL_DIR:-$HOME/.dotnet}"   # keep in step with setup-ubuntu.sh
@@ -51,22 +40,12 @@ usage() {
 Usage: update-ubuntu.sh [options]
 
   --skip-apt           Skip apt update/upgrade
-  --skip-starship      Skip starship update
-  --skip-zoxide        Skip zoxide update
-  --skip-delta         Skip git-delta update
-  --skip-lazygit       Skip lazygit update
-  --skip-stern         Skip stern update
-  --skip-glow          Skip glow update
-  --skip-yq            Skip yq update
-  --skip-sops          Skip sops update
-  --skip-yazi          Skip yazi update
-  --skip-atuin         Skip atuin update
+  --skip-mise-tools    Skip `mise upgrade` of the CLI tools (k9s, stern, starship,
+                       zoxide, delta, lazygit, glow, yq, sops, yazi, atuin,
+                       kubectx/kubens, kubelogin)
   --skip-aspire        Skip Aspire CLI update
   --skip-opencode      Skip OpenCode update
   --skip-t3-code       Skip T3 Code update
-  --skip-k9s           Skip k9s update
-  --skip-kubectx       Skip kubectx/kubens update
-  --skip-kubelogin     Skip kubelogin update
   --skip-azd           Skip Azure Developer CLI update
   --skip-dotnet        Skip .NET SDK update (newest feature band per major)
   --skip-dotnet-tools  Skip .NET global tool updates
@@ -84,22 +63,13 @@ EOF
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --skip-apt)          UPDATE_APT=false ;;
-    --skip-starship)     UPDATE_STARSHIP=false ;;
-    --skip-zoxide)       UPDATE_ZOXIDE=false ;;
-    --skip-delta)        UPDATE_DELTA=false ;;
-    --skip-lazygit)      UPDATE_LAZYGIT=false ;;
-    --skip-stern)        UPDATE_STERN=false ;;
-    --skip-glow)         UPDATE_GLOW=false ;;
-    --skip-yq)           UPDATE_YQ=false ;;
-    --skip-sops)         UPDATE_SOPS=false ;;
-    --skip-yazi)         UPDATE_YAZI=false ;;
-    --skip-atuin)        UPDATE_ATUIN=false ;;
+    --skip-mise-tools)   UPDATE_MISE_TOOLS=false ;;
+    # These tools come from mise now (ADR 0020); one flag covers them all.
+    --skip-starship|--skip-zoxide|--skip-delta|--skip-lazygit|--skip-stern|--skip-glow|--skip-yq|--skip-sops|--skip-yazi|--skip-atuin|--skip-k9s|--skip-kubectx|--skip-kubelogin)
+      echo "⚠ $1 is gone: that tool updates with mise now — use --skip-mise-tools" >&2 ;;
     --skip-aspire)       UPDATE_ASPIRE=false ;;
     --skip-opencode)     UPDATE_OPENCODE=false ;;
     --skip-t3-code)      UPDATE_T3_CODE=false ;;
-    --skip-k9s)          UPDATE_K9S=false ;;
-    --skip-kubectx)      UPDATE_KUBECTX=false ;;
-    --skip-kubelogin)    UPDATE_KUBELOGIN=false ;;
     --skip-azd)          UPDATE_AZD=false ;;
     --skip-dotnet)       UPDATE_DOTNET=false ;;
     --skip-dotnet-tools) UPDATE_DOTNET_TOOLS=false ;;
@@ -204,6 +174,29 @@ update_apt() {
   echo "✓ apt packages up to date"
 }
 
+# The CLI tools setup-ubuntu.sh installs through mise (ADR 0020), all in one step:
+# `mise upgrade` moves every `latest` entry and keeps the replaced version until
+# mise's own auto-prune removes it a day later. Run from $HOME, so a project
+# mise.toml in the current directory doesn't join in; tools other global configs
+# list (your own ~/.config/mise/config.toml) are upgraded too. A machine still on
+# the hand-installed copies gets them moved by a setup-ubuntu.sh rerun.
+update_mise_tools() {
+  local file="${XDG_CONFIG_HOME:-$HOME/.config}/mise/conf.d/devbox.toml" token="${GITHUB_TOKEN:-${GH_TOKEN:-}}"
+  if ! ensure_command mise; then
+    echo "✓ mise not installed, skipping (bash setup-ubuntu.sh installs it)"
+    return
+  fi
+  if [[ ! -f "$file" ]]; then
+    echo "⚠ $file missing — run bash setup-ubuntu.sh to move the CLI tools to mise"
+    return
+  fi
+  if [[ -z "$token" ]] && ensure_command gh; then token="$(gh auth token 2>/dev/null || true)"; fi
+  cd "$HOME"
+  echo "→ Upgrading mise tools"
+  GITHUB_TOKEN="$token" mise upgrade
+  echo "✓ mise tools up to date"
+}
+
 # Run an upstream install script quietly: its how-to-wire-your-shell boilerplate
 # is noise here (the generated devbox rc already does that), so it is shown only
 # when the install fails.
@@ -213,236 +206,6 @@ run_installer_quietly() {
     printf '%s\n' "$out" >&2
     return 1
   fi
-}
-
-install_starship() {
-  curl -fsSL https://starship.rs/install.sh | sh -s -- --yes --bin-dir "$HOME/.local/bin"
-}
-
-update_starship() {
-  if ! ensure_command starship; then
-    echo "✓ starship not installed, skipping"
-    return
-  fi
-  local current latest num
-  current=$(starship --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1 || echo "unknown")
-  latest=$(get_github_latest_tag "starship/starship") || return 1   # vX.Y.Z
-  num="${latest#v}"
-  if [[ "$current" == "$num" ]]; then
-    echo "✓ starship already at latest ($current)"
-    return
-  fi
-  echo "→ Updating starship: $current → $num"
-  run_installer_quietly install_starship || return 1
-  echo "✓ starship updated to $(starship --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1)"
-}
-
-# Same as ensure_zoxide in setup-ubuntu.sh: the release asset for a tag resolved
-# through get_github_latest_tag, not zoxide's install.sh, whose anonymous GitHub
-# API call fails behind a shared IP.
-install_zoxide() {
-  local version="$1" num="${1#v}" tmp
-  tmp=$(mktemp -d)
-  curl -fsSL "https://github.com/ajeetdsouza/zoxide/releases/download/${version}/zoxide-${num}-$(uname -m)-unknown-linux-musl.tar.gz" \
-    | tar -xz -C "$tmp" zoxide
-  install -Dm0755 "$tmp/zoxide" "$HOME/.local/bin/zoxide"
-  rm -rf "$tmp"
-}
-
-update_zoxide() {
-  if ! ensure_command zoxide; then
-    echo "✓ zoxide not installed, skipping"
-    return
-  fi
-  local current latest num
-  current=$(zoxide --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1 || echo "unknown")
-  latest=$(get_github_latest_tag "ajeetdsouza/zoxide") || return 1   # vX.Y.Z
-  num="${latest#v}"
-  if [[ "$current" == "$num" ]]; then
-    echo "✓ zoxide already at latest ($current)"
-    return
-  fi
-  echo "→ Updating zoxide: $current → $num"
-  install_zoxide "$latest"
-  echo "✓ zoxide updated to $(zoxide --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1)"
-}
-
-update_delta() {
-  if ! ensure_command delta; then
-    echo "✓ delta not installed, skipping"
-    return
-  fi
-  local current latest arch
-  current=$(delta --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1 || echo "unknown")
-  latest=$(get_github_latest_tag "dandavison/delta") || return 1   # no leading 'v'
-  if [[ "$current" == "$latest" ]]; then
-    echo "✓ delta already at latest ($current)"
-    return
-  fi
-  echo "→ Updating delta: $current → $latest"
-  arch=$([ "$(dpkg --print-architecture)" = "amd64" ] && echo "x86_64" || echo "aarch64")
-  curl -fsSL "https://github.com/dandavison/delta/releases/download/${latest}/delta-${latest}-${arch}-unknown-linux-gnu.tar.gz" \
-    | sudo tar -xz --strip-components=1 -C /usr/local/bin "delta-${latest}-${arch}-unknown-linux-gnu/delta"
-  echo "✓ delta updated to $latest"
-}
-
-update_lazygit() {
-  if ! ensure_command lazygit; then
-    echo "✓ lazygit not installed, skipping"
-    return
-  fi
-  local current latest num arch
-  current=$(lazygit --version 2>/dev/null | grep -oE 'version=[0-9]+\.[0-9]+\.[0-9]+' | cut -d= -f2 | head -1 || echo "unknown")
-  latest=$(get_github_latest_tag "jesseduffield/lazygit") || return 1   # vX.Y.Z
-  num="${latest#v}"
-  if [[ "$current" == "$num" ]]; then
-    echo "✓ lazygit already at latest ($current)"
-    return
-  fi
-  echo "→ Updating lazygit: $current → $num"
-  arch=$([ "$(dpkg --print-architecture)" = "amd64" ] && echo "x86_64" || echo "arm64")
-  curl -fsSL "https://github.com/jesseduffield/lazygit/releases/download/${latest}/lazygit_${num}_Linux_${arch}.tar.gz" \
-    | sudo tar -xz -C /usr/local/bin lazygit
-  echo "✓ lazygit updated to $num"
-}
-
-update_stern() {
-  if ! ensure_command stern; then
-    echo "✓ stern not installed, skipping"
-    return
-  fi
-  local current latest num dpkg_arch
-  current=$(stern --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1 || echo "unknown")
-  latest=$(get_github_latest_tag "stern/stern") || return 1   # vX.Y.Z
-  num="${latest#v}"
-  if [[ "$current" == "$num" ]]; then
-    echo "✓ stern already at latest ($current)"
-    return
-  fi
-  echo "→ Updating stern: $current → $num"
-  dpkg_arch=$(dpkg --print-architecture)
-  curl -fsSL "https://github.com/stern/stern/releases/download/${latest}/stern_${num}_linux_${dpkg_arch}.tar.gz" \
-    | sudo tar -xz -C /usr/local/bin stern
-  echo "✓ stern updated to $num"
-}
-
-update_glow() {
-  if ! ensure_command glow; then
-    echo "✓ glow not installed, skipping"
-    return
-  fi
-  local current latest num arch dir
-  current=$(glow --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1 || echo "unknown")
-  latest=$(get_github_latest_tag "charmbracelet/glow") || return 1   # vX.Y.Z
-  num="${latest#v}"
-  if [[ "$current" == "$num" ]]; then
-    echo "✓ glow already at latest ($current)"
-    return
-  fi
-  echo "→ Updating glow: $current → $num"
-  arch=$([ "$(dpkg --print-architecture)" = "amd64" ] && echo "x86_64" || echo "arm64")
-  dir="glow_${num}_Linux_${arch}"
-  curl -fsSL "https://github.com/charmbracelet/glow/releases/download/${latest}/${dir}.tar.gz" \
-    | sudo tar -xz --strip-components=1 -C /usr/local/bin "${dir}/glow"
-  echo "✓ glow updated to $num"
-}
-
-# Replaces the binary where it is, so a copy outside /usr/local/bin is updated rather
-# than shadowed by a second one.
-install_release_binary() {   # <url> <target path>
-  local url="$1" target="$2" tmp
-  tmp=$(mktemp -d)
-  curl -fsSL -o "$tmp/bin" "$url" || { rm -rf "$tmp"; return 1; }
-  if [[ -w "$(dirname "$target")" ]]; then
-    install -m 0755 "$tmp/bin" "$target"
-  else
-    sudo install -m 0755 "$tmp/bin" "$target"
-  fi
-  rm -rf "$tmp"
-}
-
-update_yq() {
-  if ! ensure_command yq; then
-    echo "✓ yq not installed, skipping"
-    return
-  fi
-  local current latest num
-  current=$(yq --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1 || echo "unknown")
-  latest=$(get_github_latest_tag "mikefarah/yq") || return 1   # vX.Y.Z
-  num="${latest#v}"
-  if [[ "$current" == "$num" ]]; then
-    echo "✓ yq already at latest ($current)"
-    return
-  fi
-  echo "→ Updating yq: $current → $num"
-  install_release_binary "https://github.com/mikefarah/yq/releases/download/${latest}/yq_linux_$(dpkg --print-architecture)" \
-    "$(command -v yq)" || return 1
-  echo "✓ yq updated to $num"
-}
-
-update_sops() {
-  if ! ensure_command sops; then
-    echo "✓ sops not installed, skipping"
-    return
-  fi
-  local current latest num
-  # --disable-version-check: plain --version phones home to compare against the latest release
-  current=$(sops --version --disable-version-check 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1 || echo "unknown")
-  latest=$(get_github_latest_tag "getsops/sops") || return 1   # vX.Y.Z
-  num="${latest#v}"
-  if [[ "$current" == "$num" ]]; then
-    echo "✓ sops already at latest ($current)"
-    return
-  fi
-  echo "→ Updating sops: $current → $num"
-  install_release_binary "https://github.com/getsops/sops/releases/download/${latest}/sops-${latest}.linux.$(dpkg --print-architecture)" \
-    "$(command -v sops)" || return 1
-  echo "✓ sops updated to $num"
-}
-
-update_yazi() {
-  if ! ensure_command yazi; then
-    echo "✓ yazi not installed, skipping"
-    return
-  fi
-  local current latest num arch dir tmp
-  current=$(yazi --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1 || echo "unknown")
-  latest=$(get_github_latest_tag "sxyazi/yazi") || return 1   # vX.Y.Z
-  num="${latest#v}"
-  if [[ "$current" == "$num" ]]; then
-    echo "✓ yazi already at latest ($current)"
-    return
-  fi
-  echo "→ Updating yazi: $current → $num"
-  arch=$([ "$(dpkg --print-architecture)" = "amd64" ] && echo "x86_64" || echo "aarch64")
-  dir="yazi-${arch}-unknown-linux-musl"
-  tmp=$(mktemp -d)
-  curl -fsSL -o "$tmp/yazi.zip" "https://github.com/sxyazi/yazi/releases/download/${latest}/${dir}.zip"
-  unzip -q -j "$tmp/yazi.zip" "${dir}/yazi" "${dir}/ya" -d "$tmp"
-  sudo install -m 0755 "$tmp/yazi" "$tmp/ya" /usr/local/bin/
-  rm -rf "$tmp"
-  echo "✓ yazi updated to $num"
-}
-
-update_atuin() {
-  if ! ensure_command atuin; then
-    echo "✓ atuin not installed, skipping"
-    return
-  fi
-  local current latest num arch dir
-  current=$(atuin --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1 || echo "unknown")
-  latest=$(get_github_latest_tag "atuinsh/atuin") || return 1   # vX.Y.Z
-  num="${latest#v}"
-  if [[ "$current" == "$num" ]]; then
-    echo "✓ atuin already at latest ($current)"
-    return
-  fi
-  echo "→ Updating atuin: $current → $num"
-  arch=$([ "$(dpkg --print-architecture)" = "amd64" ] && echo "x86_64" || echo "aarch64")
-  dir="atuin-${arch}-unknown-linux-musl"
-  curl -fsSL "https://github.com/atuinsh/atuin/releases/download/${latest}/${dir}.tar.gz" \
-    | sudo tar -xz --strip-components=1 -C /usr/local/bin "${dir}/atuin"
-  echo "✓ atuin updated to $num"
 }
 
 # The Aspire CLI has no self-update: `aspire update` updates the *project's*
@@ -530,83 +293,6 @@ update_t3_code() {
     echo "→ Removing T3 Code $before (replaced by $after)"
     rm -rf "$dir"
   fi
-}
-
-update_k9s() {
-  if ! ensure_command k9s; then
-    echo "✓ k9s not installed, skipping"
-    return
-  fi
-  local current latest arch
-  current=$(k9s version 2>/dev/null | grep -oE 'v[0-9]+\.[0-9]+\.[0-9]+' | head -1 || echo "unknown")
-  latest=$(get_github_latest_tag "derailed/k9s") || return 1
-  if [[ "$current" == "$latest" ]]; then
-    echo "✓ k9s already at latest ($current)"
-    return
-  fi
-  echo "→ Updating k9s: $current → $latest"
-  arch=$(dpkg --print-architecture)
-  curl -fsSL "https://github.com/derailed/k9s/releases/download/${latest}/k9s_Linux_${arch}.tar.gz" \
-    | sudo tar -xz -C /usr/local/bin k9s
-  echo "✓ k9s updated to $latest"
-}
-
-update_kubectx() {
-  local need_ctx=false need_ns=false
-  ensure_command kubectx && need_ctx=true || true
-  ensure_command kubens  && need_ns=true  || true
-  if [[ "$need_ctx" == "false" && "$need_ns" == "false" ]]; then
-    echo "✓ kubectx/kubens not installed, skipping"
-    return
-  fi
-  local latest dpkg_arch arch
-  latest=$(get_github_latest_tag "ahmetb/kubectx") || return 1
-  dpkg_arch=$(dpkg --print-architecture)
-  arch=$([ "$dpkg_arch" = "amd64" ] && echo "x86_64" || echo "$dpkg_arch")
-  local base="https://github.com/ahmetb/kubectx/releases/download/${latest}"
-  if [[ "$need_ctx" == "true" ]]; then
-    echo "→ Updating kubectx to $latest"
-    curl -fsSL "${base}/kubectx_${latest}_linux_${arch}.tar.gz" \
-      | sudo tar -xz -C /usr/local/bin kubectx
-    echo "✓ kubectx updated to $latest"
-  fi
-  if [[ "$need_ns" == "true" ]]; then
-    echo "→ Updating kubens to $latest"
-    curl -fsSL "${base}/kubens_${latest}_linux_${arch}.tar.gz" \
-      | sudo tar -xz -C /usr/local/bin kubens
-    echo "✓ kubens updated to $latest"
-  fi
-}
-
-update_kubelogin() {
-  if ! ensure_command kubelogin; then
-    echo "✓ kubelogin not installed, skipping"
-    return
-  fi
-  # Version the copy this step manages, not whichever kubelogin wins PATH: a stray
-  # copy ahead of it (e.g. ~/.local/bin from `az aks install-cli`) would otherwise
-  # read as outdated forever, and every run would reinstall a binary nobody runs.
-  local managed=/usr/local/bin/kubelogin current latest dpkg_arch tmp winner
-  winner=$(command -v kubelogin)
-  if [[ "$winner" != "$managed" ]]; then
-    echo "⚠ $winner shadows $managed on PATH, so the update below does not reach it — remove it: rm '$winner'"
-  fi
-  current=$("$managed" --version 2>/dev/null | grep -oE 'v[0-9]+\.[0-9]+\.[0-9]+' | head -1 || echo "unknown")
-  latest=$(get_github_latest_tag "Azure/kubelogin") || return 1
-  if [[ "$current" == "$latest" ]]; then
-    echo "✓ kubelogin already at latest ($current)"
-    return
-  fi
-  echo "→ Updating kubelogin: $current → $latest"
-  dpkg_arch=$(dpkg --print-architecture)
-  tmp=$(mktemp -d)
-  curl -fsSL "https://github.com/Azure/kubelogin/releases/download/${latest}/kubelogin-linux-${dpkg_arch}.zip" \
-    -o "$tmp/kubelogin.zip"
-  # Same nesting as ensure_kubelogin in setup-ubuntu.sh: bin/linux_<arch>/kubelogin.
-  unzip -qo -j "$tmp/kubelogin.zip" "bin/linux_${dpkg_arch}/kubelogin" -d "$tmp"
-  sudo install -m 0755 "$tmp/kubelogin" /usr/local/bin/kubelogin
-  rm -rf "$tmp"
-  echo "✓ kubelogin updated to $latest"
 }
 
 update_azd() {
@@ -965,22 +651,10 @@ update_pipx() {
 
 TOTAL_STEPS=1  # always: Done
 [[ "$UPDATE_APT"          == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
-[[ "$UPDATE_STARSHIP"     == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
-[[ "$UPDATE_ZOXIDE"       == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
-[[ "$UPDATE_DELTA"        == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
-[[ "$UPDATE_LAZYGIT"      == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
-[[ "$UPDATE_STERN"        == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
-[[ "$UPDATE_GLOW"         == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
-[[ "$UPDATE_YQ"           == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
-[[ "$UPDATE_SOPS"         == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
-[[ "$UPDATE_YAZI"         == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
-[[ "$UPDATE_ATUIN"        == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
+[[ "$UPDATE_MISE_TOOLS"   == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
 [[ "$UPDATE_ASPIRE"       == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
 [[ "$UPDATE_OPENCODE"     == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
 [[ "$UPDATE_T3_CODE"      == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
-[[ "$UPDATE_K9S"          == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
-[[ "$UPDATE_KUBECTX"      == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
-[[ "$UPDATE_KUBELOGIN"    == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
 [[ "$UPDATE_AZD"          == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
 [[ "$UPDATE_DOTNET"       == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
 [[ "$UPDATE_DOTNET_TOOLS" == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
@@ -991,22 +665,10 @@ TOTAL_STEPS=1  # always: Done
 [[ "$UPDATE_PIPX"         == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
 
 [[ "$UPDATE_APT"         == "true" ]] && run_step "Updating apt packages"      --skip-apt          update_apt
-[[ "$UPDATE_STARSHIP"    == "true" ]] && run_step "Updating starship"          --skip-starship     update_starship
-[[ "$UPDATE_ZOXIDE"      == "true" ]] && run_step "Updating zoxide"            --skip-zoxide       update_zoxide
-[[ "$UPDATE_DELTA"       == "true" ]] && run_step "Updating git-delta"         --skip-delta        update_delta
-[[ "$UPDATE_LAZYGIT"     == "true" ]] && run_step "Updating lazygit"           --skip-lazygit      update_lazygit
-[[ "$UPDATE_STERN"       == "true" ]] && run_step "Updating stern"             --skip-stern        update_stern
-[[ "$UPDATE_GLOW"        == "true" ]] && run_step "Updating glow"              --skip-glow         update_glow
-[[ "$UPDATE_YQ"          == "true" ]] && run_step "Updating yq"                --skip-yq           update_yq
-[[ "$UPDATE_SOPS"        == "true" ]] && run_step "Updating sops"              --skip-sops         update_sops
-[[ "$UPDATE_YAZI"        == "true" ]] && run_step "Updating yazi"              --skip-yazi         update_yazi
-[[ "$UPDATE_ATUIN"        == "true" ]] && run_step "Updating atuin"             --skip-atuin        update_atuin
+[[ "$UPDATE_MISE_TOOLS" == "true" ]] && run_step "Updating CLI tools (mise)" --skip-mise-tools  update_mise_tools
 [[ "$UPDATE_ASPIRE"      == "true" ]] && run_step "Updating Aspire CLI"        --skip-aspire       update_aspire
 [[ "$UPDATE_OPENCODE"    == "true" ]] && run_step "Updating OpenCode"          --skip-opencode     update_opencode
 [[ "$UPDATE_T3_CODE"     == "true" ]] && run_step "Updating T3 Code"           --skip-t3-code      update_t3_code
-[[ "$UPDATE_K9S"         == "true" ]] && run_step "Updating k9s"               --skip-k9s          update_k9s
-[[ "$UPDATE_KUBECTX"     == "true" ]] && run_step "Updating kubectx/kubens"    --skip-kubectx      update_kubectx
-[[ "$UPDATE_KUBELOGIN"   == "true" ]] && run_step "Updating kubelogin"        --skip-kubelogin    update_kubelogin
 [[ "$UPDATE_AZD"         == "true" ]] && run_step "Updating azd"              --skip-azd          update_azd
 [[ "$UPDATE_DOTNET"      == "true" ]] && run_step "Updating .NET SDKs"         --skip-dotnet       update_dotnet
 [[ "$UPDATE_DOTNET_TOOLS" == "true" ]] && run_step "Updating .NET global tools" --skip-dotnet-tools update_dotnet_tools

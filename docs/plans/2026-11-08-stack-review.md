@@ -95,6 +95,26 @@ These block or shape other items. All five were decided on 2026-12-20, each with
   - **Then Windows:** install mise with its own installer, not winget's `jdx.mise`, and
     activate it through the profile rather than shims.
   - Measure the lines removed at each step, and record the figure in the plan.
+
+  Progress:
+  - [x] **Phase A (2026-12-20): the 13 GitHub-release tools on Ubuntu.** kubelogin,
+    kubectx/kubens, k9s, stern, starship, zoxide, delta, lazygit, glow, yq, sops, yazi
+    and atuin now come from mise.
+    - **How:** `MISE_TOOL_SPECS` is rendered into `~/.config/mise/conf.d/devbox.toml`
+      (`--render-mise`). The rc puts mise's shims first on PATH. Copies earlier setups
+      wrote are removed. Update is one `mise upgrade` step; the audit diffs the file
+      and checks for missing and shadowed tools.
+    - **Lines:** setup, update and audit went from 4,306 to 3,911 (−395); update alone
+      from 1,000 to 687. Unverified `curl` downloads went from 57 to 29.
+    - **Trap found:** mise's short name `kubelogin` is int128's OIDC plugin, not
+      Azure's. Tools are always named in full (`aqua:Azure/kubelogin`).
+    - **Tests:** CI container job (WSL) clean: the rerun is quiet, and the audit is
+      clean before and after update. An old-setup-to-new migration run is clean too.
+  - [ ] **Phase B: kubectl, helm, OpenTofu, gh and eza** off their apt repos onto mise,
+    with an apt purge migration. kubectl's pin becomes a mise version prefix (`1.37`),
+    which also settles B5 for good.
+  - [ ] **Phase C: Node from fnm to mise**, which supersedes ADR 0004.
+  - [ ] **Phase D: Windows** (with A3).
 - [ ] **A2. Turn update into setup with an upgrade mode, not a second script.** Setup's
   "installed, so skip" and update's "older, so replace" are two implementations of the
   same goal. The step count is also kept by hand in both scripts: about 40

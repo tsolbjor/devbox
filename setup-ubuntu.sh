@@ -60,7 +60,10 @@ INSTALL_OPENTOFU="${INSTALL_OPENTOFU:-true}"      # `tofu` — Terraform-compati
 INSTALL_AZURE_CLI="${INSTALL_AZURE_CLI:-true}"    # `az`, from Microsoft's apt repo. Extensions go to one shared
                                                   # AZURE_EXTENSION_DIR, so a per-folder AZURE_CONFIG_DIR keeps them
 INSTALL_MISE="${INSTALL_MISE:-true}"              # per-folder environment: a trusted mise.toml's [env] — e.g. a
-                                                  # client's KUBECONFIG and AZURE_CONFIG_DIR, see docs/ubuntu.md
+                                                  # client's KUBECONFIG and AZURE_CONFIG_DIR, see docs/ubuntu.md.
+                                                  # Also installs the CLI tools below (k9s, stern, starship,
+                                                  # zoxide, delta, …): without mise they are skipped (ADR 0020)
+MISE_MIN_VERSION="${MISE_MIN_VERSION:-2026.11.1}"  # older mise cannot read lockfile revision 4
 INSTALL_1PASSWORD_CLI="${INSTALL_1PASSWORD_CLI:-true}"  # `op`, from 1Password's apt repo. On WSL it cannot reach the
                                                   # Windows desktop app; use op.exe for that (docs/ubuntu.md)
 INSTALL_1PASSWORD_APP="${INSTALL_1PASSWORD_APP:-auto}"  # 1Password desktop app, same repo — auto: on native only;
@@ -363,27 +366,6 @@ ensure_command() {
   command -v "$1" >/dev/null 2>&1
 }
 
-# Latest release tag of a GitHub repo, or a non-zero return with a reason.
-# Unauthenticated, the API allows 60 calls/hour per IP — a corporate NAT shares
-# that budget with everyone behind it, and an empty tag would otherwise build a
-# URL like .../download//k9s_... that fails with an unrelated-looking curl/tar
-# error. So authenticate when a token is to hand, and fail clearly when not.
-gh_latest_tag() {
-  local repo="$1" tag token="${GITHUB_TOKEN:-${GH_TOKEN:-}}" auth=()
-  if [[ -z "$token" ]] && ensure_command gh; then
-    token="$(gh auth token 2>/dev/null || true)"
-  fi
-  [[ -n "$token" ]] && auth=(-H "Authorization: Bearer $token")
-  tag="$(curl -fsSL "${auth[@]}" "https://api.github.com/repos/${repo}/releases/latest" 2>/dev/null \
-    | grep '"tag_name"' | cut -d'"' -f4)" || true
-  if [[ -z "$tag" ]]; then
-    echo "⚠ Could not resolve the latest ${repo} release — GitHub API rate limit or no network?" >&2
-    echo "  Authenticate and rerun: export GITHUB_TOKEN=... or run 'gh auth login'" >&2
-    return 1
-  fi
-  printf '%s\n' "$tag"
-}
-
 # The first copy of a command on PATH that lives in the distro itself. On WSL
 # the Windows PATH is appended, and Rancher Desktop puts Linux builds of kubectl
 # and helm under /mnt/c/.../resources/linux/bin. Counting that copy as installed
@@ -447,20 +429,6 @@ ensure_helm() {
   echo "✓ helm installed"
 }
 
-ensure_k9s() {
-  if ensure_command k9s; then
-    echo "✓ k9s already installed"
-    return
-  fi
-  echo "→ Installing k9s (latest)"
-  local version arch
-  version=$(gh_latest_tag derailed/k9s)
-  arch=$(dpkg --print-architecture)
-  curl -fsSL "https://github.com/derailed/k9s/releases/download/${version}/k9s_Linux_${arch}.tar.gz" \
-    | sudo tar -xz -C /usr/local/bin k9s
-  echo "✓ k9s ${version} installed"
-}
-
 
 # Set `key = value` under [section] of an INI file IN PLACE, leaving every other
 # line alone: an existing key is rewritten where it sits, a missing one is added at
@@ -518,55 +486,6 @@ ensure_wsl_conf() {
   rm -f "$tmp"
   echo "✓ /etc/wsl.conf updated — run 'wsl --shutdown' from Windows then reopen WSL to apply."
   echo "  Note: network settings like mirrored mode and localhostForwarding belong in %UserProfile%/.wslconfig on Windows, not /etc/wsl.conf."
-}
-
-ensure_kubectx() {
-  local need_ctx=true need_ns=true
-  ensure_command kubectx && need_ctx=false
-  ensure_command kubens  && need_ns=false
-  if [[ "$need_ctx" == "false" && "$need_ns" == "false" ]]; then
-    echo "✓ kubectx and kubens already installed"
-    return
-  fi
-  echo "→ Installing kubectx and kubens (latest)"
-  local version dpkg_arch arch
-  version=$(gh_latest_tag ahmetb/kubectx)
-  dpkg_arch=$(dpkg --print-architecture)
-  arch=$([ "$dpkg_arch" = "amd64" ] && echo "x86_64" || echo "$dpkg_arch")
-  local base="https://github.com/ahmetb/kubectx/releases/download/${version}"
-  if [[ "$need_ctx" == "true" ]]; then
-    curl -fsSL "${base}/kubectx_${version}_linux_${arch}.tar.gz" \
-      | sudo tar -xz -C /usr/local/bin kubectx
-  fi
-  if [[ "$need_ns" == "true" ]]; then
-    curl -fsSL "${base}/kubens_${version}_linux_${arch}.tar.gz" \
-      | sudo tar -xz -C /usr/local/bin kubens
-  fi
-  echo "✓ kubectx/kubens ${version} installed"
-}
-
-# kubelogin — the Entra ID credential plugin kubectl shells out to. An AKS cluster
-# with Entra integration hands back a kubeconfig whose user block is `exec:
-# kubelogin`, so without this binary every kubectl call against such a cluster
-# fails on the exec step. kubectl alone is not enough, which is why this sits
-# beside ensure_kubectl rather than being optional.
-ensure_kubelogin() {
-  if ensure_command kubelogin; then
-    echo "✓ kubelogin already installed"
-    return
-  fi
-  echo "→ Installing kubelogin (latest)"
-  local version dpkg_arch tmp
-  version=$(gh_latest_tag Azure/kubelogin)   # e.g. v0.2.13
-  dpkg_arch=$(dpkg --print-architecture)     # amd64 / arm64 — matches kubelogin's asset naming
-  tmp=$(mktemp -d)
-  curl -fsSL "https://github.com/Azure/kubelogin/releases/download/${version}/kubelogin-linux-${dpkg_arch}.zip" \
-    -o "$tmp/kubelogin.zip"
-  # The archive nests the binary under bin/linux_<arch>/; -j flattens that away.
-  unzip -qo -j "$tmp/kubelogin.zip" "bin/linux_${dpkg_arch}/kubelogin" -d "$tmp"
-  sudo install -m 0755 "$tmp/kubelogin" /usr/local/bin/kubelogin
-  rm -rf "$tmp"
-  echo "✓ kubelogin ${version} installed"
 }
 
 # From OpenTofu's own apt repo rather than the snap: apt works in the CI container
@@ -651,6 +570,134 @@ ensure_mise() {
     fi
     ensure_pkg mise
   fi
+}
+
+# The CLI tools devbox installs through mise (ADR 0020): one generated file,
+# MISE_TOOLS_FILE, lists them. It is rendered from the INSTALL_* flags (a pure
+# function, so `--render-mise` reproduces it for the audit) and rewritten on every
+# run, like ~/.config/devbox/<shell>rc. mise reads every conf.d file as global
+# config, so ~/.config/mise/config.toml stays the user's own. `latest` floats, and
+# update-ubuntu.sh moves the tools with `mise upgrade`.
+# Backends are aqua: the registry recipe names the checksums, signatures and
+# attestations mise verifies on download, where the hand-written installers this
+# replaces verified nothing. Every tool is named in full rather than by mise's
+# short name, which can mean another project: mise's `kubelogin` is int128's OIDC
+# plugin, not Azure's Entra one that AKS kubeconfigs exec.
+# Each entry: flag | tool | version | binaries it provides (for the audit's shadow
+# check and the cleanup of copies earlier setups wrote).
+MISE_TOOL_SPECS=(
+  "INSTALL_KUBELOGIN|aqua:Azure/kubelogin|latest|kubelogin"
+  "INSTALL_KUBECTX|aqua:ahmetb/kubectx|latest|kubectx"
+  "INSTALL_KUBECTX|aqua:ahmetb/kubectx/kubens|latest|kubens"
+  "INSTALL_K9S|aqua:derailed/k9s|latest|k9s"
+  "INSTALL_STERN|aqua:stern/stern|latest|stern"
+  "INSTALL_STARSHIP|aqua:starship/starship|latest|starship"
+  "INSTALL_ZOXIDE|aqua:ajeetdsouza/zoxide|latest|zoxide"
+  "INSTALL_DELTA|aqua:dandavison/delta|latest|delta"
+  "INSTALL_LAZYGIT|aqua:jesseduffield/lazygit|latest|lazygit"
+  "INSTALL_GLOW|aqua:charmbracelet/glow|latest|glow"
+  "INSTALL_YQ|aqua:mikefarah/yq|latest|yq"
+  "INSTALL_SOPS|aqua:getsops/sops|latest|sops"
+  "INSTALL_YAZI|aqua:sxyazi/yazi|latest|yazi ya"
+  "INSTALL_ATUIN|aqua:atuinsh/atuin|latest|atuin"
+)
+MISE_TOOLS_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/mise/conf.d/devbox.toml"
+
+# Where earlier setups put these tools, before they came from mise. Removed once
+# mise provides the tool: /usr/local/bin sits on PATH ahead of nothing mise
+# controls, and a stale copy there would keep answering in scripts that never
+# load the shell config.
+LEGACY_RELEASE_BINS=(
+  /usr/local/bin/kubelogin /usr/local/bin/kubectx /usr/local/bin/kubens
+  /usr/local/bin/k9s /usr/local/bin/stern /usr/local/bin/delta /usr/local/bin/lazygit
+  /usr/local/bin/glow /usr/local/bin/yq /usr/local/bin/sops /usr/local/bin/yazi
+  /usr/local/bin/ya /usr/local/bin/atuin
+  "$HOME/.local/bin/zoxide" "$HOME/.local/bin/starship"
+)
+
+mise_shims_dir() {
+  printf '%s\n' "${MISE_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/mise}/shims"
+}
+
+render_mise_tools() {
+  local spec flag tool version bins
+  cat <<'HEADER'
+# Generated by devbox (setup-ubuntu.sh) and rewritten on every run: edits here are lost.
+# The CLI tools devbox installs through mise (ADR 0020). update-ubuntu.sh moves the
+# `latest` ones with `mise upgrade`. Your own global tools go in
+# ~/.config/mise/config.toml, which mise reads alongside this file.
+
+[tools]
+HEADER
+  for spec in "${MISE_TOOL_SPECS[@]}"; do
+    IFS='|' read -r flag tool version bins <<<"$spec"
+    [[ "${!flag}" == "true" ]] || continue
+    printf '"%s" = "%s"  # %s\n' "$tool" "$version" "$bins"
+  done
+}
+
+# Older mise versions cannot read lockfile revision 4, and the aqua backend's
+# verification keeps improving; the apt package moves forward, anything else is
+# left to the user.
+ensure_mise_min_version() {
+  local have
+  have=$(mise --version 2>/dev/null | awk '{print $1}')
+  if [[ -n "$have" && "$(printf '%s\n%s\n' "$MISE_MIN_VERSION" "$have" | sort -V | head -1)" == "$MISE_MIN_VERSION" ]]; then
+    return 0
+  fi
+  if is_pkg_installed mise; then
+    echo "→ Upgrading mise ${have:-unknown} (devbox needs $MISE_MIN_VERSION or newer)"
+    sudo apt-get install -y --only-upgrade mise
+  else
+    echo "⚠ mise ${have:-unknown} is older than $MISE_MIN_VERSION and not from apt — run: mise self-update"
+  fi
+}
+
+ensure_mise_tools() {
+  if ! ensure_command mise; then
+    echo "⚠ mise is not installed (INSTALL_MISE=false?) — skipping the CLI tools it provides"
+    return
+  fi
+  ensure_mise_min_version
+
+  local file="$MISE_TOOLS_FILE" tmp missing token="${GITHUB_TOKEN:-${GH_TOKEN:-}}"
+  tmp="$(mktemp)"
+  render_mise_tools > "$tmp"
+  if [[ -f "$file" ]] && cmp -s "$tmp" "$file"; then
+    rm -f "$tmp"
+    echo "✓ $file current"
+  else
+    echo "→ Writing $file"
+    mkdir -p "$(dirname "$file")"
+    mv "$tmp" "$file"
+  fi
+
+  # Only this file's tools, from $HOME so no project mise.toml joins in. mise asks
+  # the GitHub API for `latest`; the anonymous limit is shared behind a NAT, so a
+  # token goes along when one is to hand: GITHUB_TOKEN, else `gh auth token`.
+  if [[ -z "$token" ]] && ensure_command gh; then token="$(gh auth token 2>/dev/null || true)"; fi
+  missing=$(cd "$HOME" && GITHUB_TOKEN="$token" mise ls --missing --json 2>/dev/null \
+    | jq -r --arg f "$file" 'to_entries[] | select(any(.value[]; .source.path == $f)) | .key' || true)
+  if [[ -z "$missing" ]]; then
+    echo "✓ mise tools installed"
+  else
+    echo "→ Installing with mise: $(echo "$missing" | tr '\n' ' ')"
+    # shellcheck disable=SC2086  # one tool per word
+    (cd "$HOME" && GITHUB_TOKEN="$token" mise install $missing)
+    echo "✓ mise tools installed"
+  fi
+
+  # The rest of this run uses them (starship preset, atuin import, delta).
+  case ":$PATH:" in *":$(mise_shims_dir):"*) ;; *) PATH="$(mise_shims_dir):$PATH"; export PATH ;; esac
+
+  local path bin
+  for path in "${LEGACY_RELEASE_BINS[@]}"; do
+    [[ -e "$path" ]] || continue
+    bin="$(basename "$path")"
+    (cd "$HOME" && mise which "$bin" >/dev/null 2>&1) || continue
+    echo "→ Removing $path — mise provides $bin now"
+    if [[ "$path" == /usr/local/* ]]; then sudo rm -f "$path"; else rm -f "$path"; fi
+  done
 }
 
 # 1Password's own apt repo, laid out as their install docs do it: keyring, source,
@@ -1015,28 +1062,6 @@ migrate_wsl_t3_cli() {
 }
 
 
-ensure_zoxide() {
-  if ensure_command zoxide; then
-    echo "✓ zoxide already installed"
-  else
-    echo "→ Installing zoxide"
-    # Not zoxide's install.sh: it asks the GitHub API for the latest release
-    # anonymously, which fails behind a shared IP (CI runners, a corporate NAT).
-    # gh_latest_tag authenticates when a token is to hand. The update-ubuntu.sh
-    # counterpart is install_zoxide there.
-    local version num tmp
-    version=$(gh_latest_tag ajeetdsouza/zoxide)   # e.g. v0.10.0
-    num="${version#v}"
-    tmp=$(mktemp -d)
-    # uname -m (x86_64 / aarch64) is zoxide's own asset naming.
-    curl -fsSL "https://github.com/ajeetdsouza/zoxide/releases/download/${version}/zoxide-${num}-$(uname -m)-unknown-linux-musl.tar.gz" \
-      | tar -xz -C "$tmp" zoxide
-    install -Dm0755 "$tmp/zoxide" "$HOME/.local/bin/zoxide"
-    rm -rf "$tmp"
-    echo "✓ zoxide ${version} installed"
-  fi
-}
-
 ensure_bat() {
   ensure_pkg bat
   # Debian/Ubuntu ship the binary as batcat (name clash); provide a `bat` shim like fd.
@@ -1073,151 +1098,26 @@ ensure_eza() {
 }
 
 
-ensure_delta() {
-  if ensure_command delta; then
-    echo "✓ delta already installed"
-  else
-    echo "→ Installing git-delta (latest)"
-    local version dpkg_arch arch
-    version=$(gh_latest_tag dandavison/delta)   # tags have no leading 'v' (e.g. 0.18.2)
-    dpkg_arch=$(dpkg --print-architecture)
-    arch=$([ "$dpkg_arch" = "amd64" ] && echo "x86_64" || echo "aarch64")
-    curl -fsSL "https://github.com/dandavison/delta/releases/download/${version}/delta-${version}-${arch}-unknown-linux-gnu.tar.gz" \
-      | sudo tar -xz --strip-components=1 -C /usr/local/bin "delta-${version}-${arch}-unknown-linux-gnu/delta"
-    echo "✓ delta ${version} installed"
-  fi
-  # Wire delta into git as the diff pager (idempotent)
+# delta comes from mise (ensure_mise_tools); this wires it into git as the diff pager.
+configure_delta() {
   ensure_git_config "core.pager" "delta"
   ensure_git_config "interactive.diffFilter" "delta --color-only"
   ensure_git_config "delta.navigate" "true"
 }
 
-ensure_lazygit() {
-  if ensure_command lazygit; then
-    echo "✓ lazygit already installed"
-    return
-  fi
-  echo "→ Installing lazygit (latest)"
-  local version num dpkg_arch arch
-  version=$(gh_latest_tag jesseduffield/lazygit)   # e.g. v0.44.1
-  num="${version#v}"
-  dpkg_arch=$(dpkg --print-architecture)
-  arch=$([ "$dpkg_arch" = "amd64" ] && echo "x86_64" || echo "arm64")
-  curl -fsSL "https://github.com/jesseduffield/lazygit/releases/download/${version}/lazygit_${num}_Linux_${arch}.tar.gz" \
-    | sudo tar -xz -C /usr/local/bin lazygit
-  echo "✓ lazygit ${version} installed"
-}
-
-ensure_stern() {
-  if ensure_command stern; then
-    echo "✓ stern already installed"
-    return
-  fi
-  echo "→ Installing stern (latest)"
-  local version num dpkg_arch
-  version=$(gh_latest_tag stern/stern)   # e.g. v1.30.0
-  num="${version#v}"
-  dpkg_arch=$(dpkg --print-architecture)   # amd64 / arm64 — matches stern's asset naming
-  curl -fsSL "https://github.com/stern/stern/releases/download/${version}/stern_${num}_linux_${dpkg_arch}.tar.gz" \
-    | sudo tar -xz -C /usr/local/bin stern
-  echo "✓ stern ${version} installed"
-}
-
-ensure_glow() {
-  if ensure_command glow; then
-    echo "✓ glow already installed"
-    return
-  fi
-  echo "→ Installing glow (latest)"
-  local version num dpkg_arch arch dir
-  version=$(gh_latest_tag charmbracelet/glow)   # e.g. v3.0.0
-  num="${version#v}"
-  dpkg_arch=$(dpkg --print-architecture)
-  arch=$([ "$dpkg_arch" = "amd64" ] && echo "x86_64" || echo "arm64")
-  dir="glow_${num}_Linux_${arch}"   # the tarball wraps the binary in this directory
-  curl -fsSL "https://github.com/charmbracelet/glow/releases/download/${version}/${dir}.tar.gz" \
-    | sudo tar -xz --strip-components=1 -C /usr/local/bin "${dir}/glow"
-  echo "✓ glow ${version} installed"
-}
-
-# mikefarah's yq: one static binary. Ubuntu's apt `yq` is a different tool (the
-# Python jq wrapper, different syntax), so it comes from the GitHub release instead.
-ensure_yq() {
-  if ensure_command yq; then
-    echo "✓ yq already installed"
-    return
-  fi
-  echo "→ Installing yq (latest)"
-  local version dpkg_arch tmp
-  version=$(gh_latest_tag mikefarah/yq)   # e.g. v4.54.2
-  dpkg_arch=$(dpkg --print-architecture)   # amd64 / arm64 — matches yq's asset naming
-  tmp=$(mktemp -d)
-  curl -fsSL -o "$tmp/yq" "https://github.com/mikefarah/yq/releases/download/${version}/yq_linux_${dpkg_arch}"
-  sudo install -m 0755 "$tmp/yq" /usr/local/bin/yq
-  rm -rf "$tmp"
-  echo "✓ yq ${version} installed"
-}
-
-ensure_sops() {
-  if ensure_command sops; then
-    echo "✓ sops already installed"
-    return
-  fi
-  echo "→ Installing sops (latest)"
-  local version dpkg_arch tmp
-  version=$(gh_latest_tag getsops/sops)   # e.g. v3.13.3
-  dpkg_arch=$(dpkg --print-architecture)
-  tmp=$(mktemp -d)
-  curl -fsSL -o "$tmp/sops" "https://github.com/getsops/sops/releases/download/${version}/sops-${version}.linux.${dpkg_arch}"
-  sudo install -m 0755 "$tmp/sops" /usr/local/bin/sops
-  rm -rf "$tmp"
-  echo "✓ sops ${version} installed"
-}
-
-# The musl build: statically linked, so it runs on any glibc (the devcontainer's
-# 22.04 included). Ships `ya`, yazi's plugin/package manager, alongside — guarded
-# here too, which also tells the audit both binaries belong to setup.
-ensure_yazi() {
-  if ensure_command yazi && ensure_command ya; then
-    echo "✓ yazi already installed"
-    return
-  fi
-  echo "→ Installing yazi (latest)"
-  local version dpkg_arch arch dir tmp
-  version=$(gh_latest_tag sxyazi/yazi)   # e.g. v26.9.1
-  dpkg_arch=$(dpkg --print-architecture)
-  arch=$([ "$dpkg_arch" = "amd64" ] && echo "x86_64" || echo "aarch64")
-  dir="yazi-${arch}-unknown-linux-musl"
-  tmp=$(mktemp -d)
-  curl -fsSL -o "$tmp/yazi.zip" "https://github.com/sxyazi/yazi/releases/download/${version}/${dir}.zip"
-  unzip -q -j "$tmp/yazi.zip" "${dir}/yazi" "${dir}/ya" -d "$tmp"
-  sudo install -m 0755 "$tmp/yazi" "$tmp/ya" /usr/local/bin/
-  rm -rf "$tmp"
-  echo "✓ yazi ${version} installed"
-}
-
-# atuin: shell history in SQLite. Installs the binary, writes a starting config once
+# atuin: shell history in SQLite. The binary comes from mise (ensure_mise_tools); this
+# writes a starting config once
 # (never over one that exists — it is the user's to edit), and imports ~/.zsh_history
 # once, while atuin has no history database yet. Its shell init lives in
 # ~/.config/devbox/zshrc. Current releases keep both under ~/.atuin; older ones used
 # ~/.config/atuin + ~/.local/share/atuin, which count as existing too. Both checks
 # look at the files rather than ask atuin: any atuin command (even `atuin info`)
 # writes a default config and an empty database first, hiding a fresh install.
-ensure_atuin() {
-  if ensure_command atuin; then
-    echo "✓ atuin already installed"
-  else
-    echo "→ Installing atuin (latest)"
-    local version dpkg_arch arch dir
-    version=$(gh_latest_tag atuinsh/atuin)   # e.g. v18.24.3
-    dpkg_arch=$(dpkg --print-architecture)
-    arch=$([ "$dpkg_arch" = "amd64" ] && echo "x86_64" || echo "aarch64")
-    dir="atuin-${arch}-unknown-linux-musl"
-    curl -fsSL "https://github.com/atuinsh/atuin/releases/download/${version}/${dir}.tar.gz" \
-      | sudo tar -xz --strip-components=1 -C /usr/local/bin "${dir}/atuin"
-    echo "✓ atuin ${version} installed"
+configure_atuin() {
+  if ! ensure_command atuin; then
+    echo "⚠ atuin is not installed (it comes from mise) — skipping its config"
+    return
   fi
-
   local config="${ATUIN_CONFIG_DIR:-$HOME/.atuin}/config.toml"
   local legacy_config="${XDG_CONFIG_HOME:-$HOME/.config}/atuin/config.toml"
   local db="$HOME/.atuin/data/history.db"
@@ -1331,9 +1231,21 @@ render_devbox_rc() {
 # ~/.${shell}rc — lines above the loader run before this file, lines below it run
 # after it and win. The section order below is load-bearing; each says why.
 
-# ~/.local/bin holds starship, zoxide, claude and the fd/bat/aspire/opencode shims.
+# ~/.local/bin holds claude and the fd/bat/aspire/opencode shims.
 case ":\$PATH:" in *":\$HOME/.local/bin:"*) ;; *) export PATH="\$HOME/.local/bin:\$PATH" ;; esac
 HEADER
+
+  if [[ "$INSTALL_MISE" == "true" ]]; then
+    cat <<'SHIMS'
+
+# The CLI tools from mise (~/.config/mise/conf.d/devbox.toml): its shims, ahead of
+# everything below that initialises one of them (zoxide, atuin, starship). They stay
+# on PATH for scripts too; `mise activate` further down adds the per-folder [env].
+__devbox_mise_shims="${MISE_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/mise}/shims"
+case ":$PATH:" in *":$__devbox_mise_shims:"*) ;; *) export PATH="$__devbox_mise_shims:$PATH" ;; esac
+unset __devbox_mise_shims
+SHIMS
+  fi
 
   if [[ "$INSTALL_NODE" == "true" ]]; then
     cat <<FNM
@@ -1941,13 +1853,11 @@ ensure_devbox_shell_config() {
   rm -f "$body"
 }
 
-ensure_starship() {
-  # Install binary
-  if ensure_command starship; then
-    echo "✓ starship already installed"
-  else
-    echo "→ Installing starship"
-    curl -fsSL https://starship.rs/install.sh | sh -s -- --yes --bin-dir "$HOME/.local/bin"
+configure_starship() {
+  # The binary comes from mise (ensure_mise_tools).
+  if ! ensure_command starship; then
+    echo "⚠ starship is not installed (it comes from mise) — skipping its preset"
+    return
   fi
 
   # Apply a preset once — never clobber an existing starship.toml the user may have edited
@@ -1958,8 +1868,6 @@ ensure_starship() {
   elif [[ -n "$STARSHIP_PRESET" ]]; then
     echo "→ Applying starship preset: $STARSHIP_PRESET"
     mkdir -p "$config_dir"
-    # starship lives in ~/.local/bin, which may not be on PATH in this non-login shell yet
-    if ! ensure_command starship; then export PATH="$HOME/.local/bin:$PATH"; fi
     starship preset "$STARSHIP_PRESET" -o "$config_file"
     echo "✓ Preset saved to $config_file"
   fi
@@ -2154,8 +2062,8 @@ ensure_dotnet_tool_shim() {
 # does the npm globals.
 #
 # Tools land in ~/.dotnet/tools, which nothing here puts on PATH. Rather than add
-# another rc-file PATH line, shim into ~/.local/bin, which ensure_starship already
-# guarantees is on PATH — the same trade ensure_aspire makes. The shim is also what
+# another rc-file PATH line, shim into ~/.local/bin, which the generated shell config
+# puts on PATH — the same trade ensure_aspire makes. The shim is also what
 # lets `dotnet ef` find dotnet-ef: the muxer looks for dotnet-<name> on PATH. Should
 # this list grow past a handful, one PATH entry becomes the better deal.
 #
@@ -2240,6 +2148,12 @@ fi
 
 # `--render-browser` prints the generated ~/.config/devbox/browser (nothing when
 # BROWSER_USE_WINDOWS_EDGE=false) and exits, for the same audit diff.
+# `--render-mise` prints the generated MISE_TOOLS_FILE and exits, for audit-ubuntu.sh.
+if [[ "${1:-}" == "--render-mise" ]]; then
+  render_mise_tools
+  exit 0
+fi
+
 if [[ "${1:-}" == "--render-browser" ]]; then
   render_devbox_browser_script
   exit
@@ -2290,25 +2204,15 @@ TOTAL_STEPS=7  # apt update, base packages, zsh, fd shim, code dir, shell config
 [[ "$INSTALL_GITHUB_CLI" == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
 [[ "$INSTALL_KUBECTL"    == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
 [[ "$INSTALL_HELM"       == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
-[[ "$INSTALL_K9S"        == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
-[[ "$INSTALL_KUBECTX"    == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
-[[ "$INSTALL_KUBELOGIN"  == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
 [[ "$INSTALL_OPENTOFU"   == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
 [[ "$INSTALL_AZURE_CLI"  == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
 [[ "$INSTALL_MISE"       == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
 [[ "$INSTALL_1PASSWORD_CLI" == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
 [[ "$INSTALL_1PASSWORD_APP" == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
 [[ "$INSTALL_STARSHIP"   == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
-[[ "$INSTALL_ZOXIDE"      == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
 [[ "$INSTALL_BAT"         == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
 [[ "$INSTALL_EZA"         == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
 [[ "$INSTALL_DELTA"       == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
-[[ "$INSTALL_LAZYGIT"     == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
-[[ "$INSTALL_STERN"       == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
-[[ "$INSTALL_GLOW"        == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
-[[ "$INSTALL_YQ"          == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
-[[ "$INSTALL_SOPS"        == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
-[[ "$INSTALL_YAZI"        == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
 [[ "$INSTALL_ATUIN"       == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
 [[ "$INSTALL_OMZ"         == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
 [[ "$INSTALL_ZSH_PLUGINS" == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
@@ -2425,21 +2329,6 @@ if [[ "$INSTALL_HELM" == "true" ]]; then
   ensure_helm
 fi
 
-if [[ "$INSTALL_K9S" == "true" ]]; then
-  log "Installing k9s"
-  ensure_k9s
-fi
-
-if [[ "$INSTALL_KUBECTX" == "true" ]]; then
-  log "Installing kubectx and kubens"
-  ensure_kubectx
-fi
-
-if [[ "$INSTALL_KUBELOGIN" == "true" ]]; then
-  log "Installing kubelogin"
-  ensure_kubelogin
-fi
-
 if [[ "$INSTALL_OPENTOFU" == "true" ]]; then
   log "Installing OpenTofu"
   ensure_opentofu
@@ -2451,8 +2340,9 @@ if [[ "$INSTALL_AZURE_CLI" == "true" ]]; then
 fi
 
 if [[ "$INSTALL_MISE" == "true" ]]; then
-  log "Installing mise (per-folder environment)"
+  log "Installing mise and the CLI tools it provides"
   ensure_mise
+  ensure_mise_tools
 fi
 
 if [[ "$INSTALL_1PASSWORD_CLI" == "true" ]]; then
@@ -2466,13 +2356,8 @@ if [[ "$INSTALL_1PASSWORD_APP" == "true" ]]; then
 fi
 
 if [[ "$INSTALL_STARSHIP" == "true" ]]; then
-  log "Installing starship"
-  ensure_starship
-fi
-
-if [[ "$INSTALL_ZOXIDE" == "true" ]]; then
-  log "Installing zoxide"
-  ensure_zoxide
+  log "Configuring starship"
+  configure_starship
 fi
 
 if [[ "$INSTALL_BAT" == "true" ]]; then
@@ -2486,43 +2371,13 @@ if [[ "$INSTALL_EZA" == "true" ]]; then
 fi
 
 if [[ "$INSTALL_DELTA" == "true" ]]; then
-  log "Installing git-delta"
-  ensure_delta
-fi
-
-if [[ "$INSTALL_LAZYGIT" == "true" ]]; then
-  log "Installing lazygit"
-  ensure_lazygit
-fi
-
-if [[ "$INSTALL_STERN" == "true" ]]; then
-  log "Installing stern"
-  ensure_stern
-fi
-
-if [[ "$INSTALL_GLOW" == "true" ]]; then
-  log "Installing glow"
-  ensure_glow
-fi
-
-if [[ "$INSTALL_YQ" == "true" ]]; then
-  log "Installing yq"
-  ensure_yq
-fi
-
-if [[ "$INSTALL_SOPS" == "true" ]]; then
-  log "Installing sops"
-  ensure_sops
-fi
-
-if [[ "$INSTALL_YAZI" == "true" ]]; then
-  log "Installing yazi"
-  ensure_yazi
+  log "Configuring git-delta"
+  configure_delta
 fi
 
 if [[ "$INSTALL_ATUIN" == "true" ]]; then
-  log "Installing atuin"
-  ensure_atuin
+  log "Configuring atuin"
+  configure_atuin
 fi
 
 if [[ "$INSTALL_OMZ" == "true" ]]; then

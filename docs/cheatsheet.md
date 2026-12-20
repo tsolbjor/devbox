@@ -284,6 +284,7 @@ starts a real zsh to check the values you actually end up with.
 | Starship | `~/.config/starship.toml` (Windows **and** WSL, separately) | Never overwritten once it exists. |
 | PowerShell profiles | `Documents\PowerShell\Microsoft.PowerShell_profile.ps1` (PS7) and `…\WindowsPowerShell\…` (PS5) | Starship init + the PSReadLine/PSFzf block live here. |
 | Shell config (WSL) | `~/.config/devbox/zshrc`, `~/.config/devbox/bashrc` | **Managed** — regenerated on every `setup-ubuntu.sh` run: starship, zoxide, fzf, oh-my-zsh and its plugins, fnm, history/prediction settings, eza aliases, and on WSL `BROWSER` → `~/.config/devbox/browser` (Edge on Windows, for `az login`). Don't edit it; change the `render_devbox_*` functions in `setup-ubuntu.sh`, or override in your rc file. |
+| mise tools (WSL) | `~/.config/mise/conf.d/devbox.toml` | **Managed** — the CLI tools devbox installs through mise, regenerated on every `setup-ubuntu.sh` run. Your own tools go in `~/.config/mise/config.toml`. |
 | Shell rc (WSL) | `~/.bashrc`, `~/.zshrc` | **Yours.** Setup only keeps a `# --- devbox: loader ---` block here that sources the file above: lines above the block run before it, lines below run after it and win. Moving a machine from the old layout keeps a one-time `*.pre-devbox-config.bak`. |
 
 To reapply the whole setup, rerun `setup-windows.ps1` (as Admin) / `bash setup-ubuntu.sh` —

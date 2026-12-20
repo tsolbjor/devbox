@@ -16,9 +16,10 @@ nothing new, only upgrade what's there. Safe to rerun anytime.
 ```
 
 ```bash
-# Ubuntu (WSL or native): apt upgrade + fnm and the latest Node patch, starship, zoxide,
-# git-delta, lazygit, stern, glow, yq, sops, yazi, k9s, kubectx, OpenCode, T3 Code, the .NET SDKs (newest feature band per major),
-# npm globals, pipx tools. Use --skip-<tool> to opt out.
+# Ubuntu (WSL or native): apt upgrade + fnm and the latest Node patch, the CLI tools
+# from mise in one `mise upgrade` (k9s, stern, starship, zoxide, delta, lazygit, …),
+# OpenCode, T3 Code, the .NET SDKs (newest feature band per major), npm globals,
+# pipx tools. Use --skip-<step> to opt out (--skip-mise-tools for the mise ones).
 bash update-ubuntu.sh
 ```
 
@@ -58,8 +59,9 @@ so they can't fall out of sync with what setup actually does.
 ```
 
 ```bash
-# Ubuntu (WSL or native): expected CLIs, managed rc blocks, starship.toml, /etc/wsl.conf (WSL),
-# Git, default shell, version pins, plus extra snap/pipx/npm/dotnet apps
+# Ubuntu (WSL or native): expected CLIs, the mise tool list (and any older copy shadowing
+# one), managed rc blocks, starship.toml, /etc/wsl.conf (WSL), Git, default shell,
+# version pins, plus extra snap/pipx/npm/dotnet apps
 bash audit-ubuntu.sh              # add --apt-extras / --local-bin for noisier checks
 ```
 
