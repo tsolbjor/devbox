@@ -363,9 +363,9 @@ $script:FailedInstalls = @()
 # no early exit (the WSL reboot pass) can hide a failure.
 function Complete-FailedInstallsReport {
   if ($script:FailedInstalls.Count -eq 0) { return 0 }
-  Write-Host "`n$($script:FailedInstalls.Count) winget install(s) failed:" -ForegroundColor Yellow
+  Write-Host "`n$($script:FailedInstalls.Count) install(s) failed:" -ForegroundColor Yellow
   $script:FailedInstalls | ForEach-Object { Write-Host "  ⚠ $_" -ForegroundColor Yellow }
-  Write-Host "Rerun setup to retry; 'winget install --id <id> -e' shows the full error." -ForegroundColor Yellow
+  Write-Host "Rerun setup to retry; for a winget id, 'winget install --id <id> -e' shows the full error." -ForegroundColor Yellow
   return 1
 }
 # 0x8A15007D: "not permitted from an administrator context on packages installed
@@ -614,6 +614,9 @@ function Ensure-WSL {
   } else {
     Write-Host "→ Setting WSL default version to $DefaultVersion" -ForegroundColor Cyan
     wsl --set-default-version $DefaultVersion | Out-Null
+    if ($LASTEXITCODE -ne 0) {
+      Write-Warning "wsl --set-default-version $DefaultVersion failed (exit $LASTEXITCODE) — rerun after the reboot"
+    }
   }
 
   # Ensure distro is installed
@@ -622,8 +625,14 @@ function Ensure-WSL {
     Write-Host "✓ Distro installed: $DistroName" -ForegroundColor Green
   } else {
     Write-Host "→ Installing distro: $DistroName" -ForegroundColor Cyan
-    # Note: wsl --install may still require a reboot depending on state.
-    wsl --install -d $DistroName | Out-Null
+    # --no-launch: without it the distro starts at once and asks for a UNIX user
+    # name, a prompt the Out-Null below hides, so a first run looked hung. The
+    # user is created on first launch instead (see the pass notes below).
+    # wsl --install may still require a reboot depending on state.
+    wsl --install -d $DistroName --no-launch | Out-Null
+    if ($LASTEXITCODE -ne 0) {
+      $script:FailedInstalls += "WSL distro $DistroName (wsl --install exit $LASTEXITCODE)"
+    }
     $restartNeeded = $true
   }
 
@@ -1682,11 +1691,26 @@ if (Get-Command fnm -ErrorAction SilentlyContinue) {
     }
     Write-Host "→ nvm-windows still installed ($env:NVM_HOME)$(if ($nvmGlobals) { "; its globals: $($nvmGlobals -join ' ')" })" -ForegroundColor Cyan
     if (& $confirm "Reinstall its globals under fnm and uninstall nvm-windows?") {
+      # Uninstall only once every global made it across: nvm-windows takes its
+      # node_modules with it, so a failed reinstall would lose the package.
+      $notMoved = @()
       foreach ($g in $nvmGlobals) {
-        if (-not (Test-Path (Join-Path $NpmGlobalPrefix "node_modules\$g"))) { npm install -g $g }
+        if (-not (Test-Path (Join-Path $NpmGlobalPrefix "node_modules\$g"))) {
+          npm install -g $g
+          if ($LASTEXITCODE -ne 0) { $notMoved += $g }
+        }
       }
-      winget uninstall --id CoreyButler.NVMforWindows -e --silent --disable-interactivity
-      Write-Host "✓ nvm-windows removed — open a new terminal to drop it from PATH" -ForegroundColor Green
+      if ($notMoved) {
+        Write-Warning "Could not reinstall under fnm: $($notMoved -join ' '). nvm-windows is kept; fix that and rerun setup."
+        $script:FailedInstalls += "nvm-windows globals ($($notMoved -join ' '))"
+      } else {
+        winget uninstall --id CoreyButler.NVMforWindows -e --silent --disable-interactivity
+        if ($LASTEXITCODE -eq 0) {
+          Write-Host "✓ nvm-windows removed — open a new terminal to drop it from PATH" -ForegroundColor Green
+        } else {
+          Write-Warning "winget could not uninstall nvm-windows (exit $LASTEXITCODE) — remove it from Settings → Apps"
+        }
+      }
     }
   }
 
@@ -1698,8 +1722,16 @@ if (Get-Command fnm -ErrorAction SilentlyContinue) {
     if (-not $msiIds) {
       Write-Warning "winget does not track it — remove it from Settings → Apps → Installed apps"
     } elseif (& $confirm "Uninstall it ($($msiIds -join ', '))? Globals in $NpmGlobalPrefix stay.") {
-      foreach ($id in $msiIds) { winget uninstall --id $id -e --silent --disable-interactivity }
-      Write-Host "✓ Node.js MSI removed" -ForegroundColor Green
+      $left = @()
+      foreach ($id in $msiIds) {
+        winget uninstall --id $id -e --silent --disable-interactivity
+        if ($LASTEXITCODE -ne 0) { $left += $id }
+      }
+      if ($left) {
+        Write-Warning "winget could not uninstall $($left -join ', ') — remove it from Settings → Apps"
+      } else {
+        Write-Host "✓ Node.js MSI removed" -ForegroundColor Green
+      }
     }
   }
 
@@ -1710,7 +1742,11 @@ if (Get-Command fnm -ErrorAction SilentlyContinue) {
   } else {
     Write-Host "→ Installing ncu (npm-check-updates)" -ForegroundColor Cyan
     npm install -g npm-check-updates
-    Write-Host "✓ ncu installed" -ForegroundColor Green
+    if ($LASTEXITCODE -eq 0) {
+      Write-Host "✓ ncu installed" -ForegroundColor Green
+    } else {
+      $script:FailedInstalls += "npm-check-updates (npm exit $LASTEXITCODE)"
+    }
   }
 }
 

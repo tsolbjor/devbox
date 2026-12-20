@@ -187,28 +187,34 @@ These block or shape other items. All five were decided on 2026-12-20, each with
     - New keys get a passphrase. Existing keys are offered `ssh-keygen -p`
       (`ADD_SSH_KEY_PASSPHRASE=ask|yes|no`).
 - [x] **B7. `safe.directory ~/code` does nothing useful.** Done 2026-12-20: the step is
-  removed. An entry left by earlier runs is harmless, so nothing removes it. `setup-ubuntu.sh:305-315`
-  adds an exact `~/code` entry, called at `:2396`. Its comment says it is for `/mnt/c`
+  removed. An entry left by earlier runs is harmless, so nothing removes it. Original finding:
+  `setup-ubuntu.sh:305-315` adds an exact `~/code` entry, called at `:2396`. Its comment says it is for `/mnt/c`
   and `\\wsl$` repos, which `~/code` is neither. An exact entry only covers a repo at
   exactly that path, and repos on ext4 are owned by the user anyway. Remove it, or
   replace it with the `/mnt/d/code/*` repos it was meant for. The `/*` form needs Git
   2.46 or later; 24.04 ships 2.43.
 - [ ] **B8. Some native commands aren't checked on Windows.** Partly done:
-  update-windows checks winget, npm and fnm through `Invoke-NativeCaptured`, which
-  captures output but does not throw. Still unchecked:
+  - update-windows checks winget, npm and fnm through `Invoke-NativeCaptured`, which
+    captures output but does not throw.
+  - Done 2026-12-20:
+    - The worst case below: nvm-windows is now uninstalled only after every global
+      moved.
+    - The Node MSI uninstall and the `ncu` install are checked. Failures join the
+      end-of-run report.
+    - `wsl --install -d` and `--set-default-version` are checked.
+    - In bootstrap, `winget install Git.Git` and `git clone` now throw.
+
+  Still unchecked:
   - **update:** `wsl --update` (`:105`).
   - **setup:**
-    - WSL: `wsl --install` / `--set-default-version` (`:605`, `:616`, `:626`).
     - Tools: `starship preset` (`:755`), `azd config set` (`:1236`),
       `code --install-extension` (`:1259`, output dropped), the Claude installer
       (`:1424`).
-    - Node and npm: `fnm default` (`:1619`), `npm config set prefix` (`:1636`),
-      `npm install -g ncu` (`:1710`, prints ✓ regardless).
-    - Other: `git config` (`:1726`), the winget uninstalls (`:1409`, `:1699`).
-  - **bootstrap:** `winget install Git.Git` (`:100`) and `git clone` (`:238`).
+    - Node and npm: `fnm default` (`:1619`), `npm config set prefix` (`:1636`).
+    - Other: `git config` (`:1726`), the stale-Claude winget uninstall (`:1409`).
 
-  Worst case, unchanged: `npm install -g $g` (`:1684`), then nvm-windows is uninstalled
-  unconditionally (`:1686`). Fix: one `Invoke-Native` helper that throws on a non-zero
+  The worst case was `npm install -g $g` (`:1684`), followed by an unconditional
+  uninstall of nvm-windows (`:1686`). Fix for the rest: one `Invoke-Native` helper that throws on a non-zero
   `$LASTEXITCODE`, shared through A3's `common.ps1`.
 - [ ] **B10. `2>$null` on native commands under `Stop` can throw on 5.1.** Current
   sites:
@@ -267,7 +273,9 @@ These block or shape other items. All five were decided on 2026-12-20, each with
 
 ### Low
 
-- [ ] **`wsl --install` hides the UNIX-username prompt** (raised to medium
+- [x] **`wsl --install` hides the UNIX-username prompt.** Done 2026-12-20: the
+  distro installs with `--no-launch`, and its exit code is checked. The
+  `Test-Command wsl` half is still open. Original finding (raised to medium
   2026-12-09). `wsl --install -d … | Out-Null` at `:626` has no `--no-launch`, so on
   every fresh machine's first run the hidden prompt looks like a hang. Also,
   `Test-Command wsl` (`:603`) is always true on Windows 11, because of the inbox stub.
@@ -417,12 +425,12 @@ CLI, uv, atuin, Claude Code (native installer), pwsh 7, VS Code, PowerToys, 1Pas
 
 ## 4. Suggested order
 
-1. **Quick fixes**, each small and independent:
+1. ~~Quick fixes~~. Done 2026-12-20 on branch `stack-review-2026-12`:
    - Ubuntu: B4 `run_step`, B5 kubectl `/mnt/c`, B7.
    - Windows: B13 Starship guard, the B8 worst case (nvm uninstall after a failed
      migration), `wsl --install --no-launch`, bootstrap's unchecked clone.
 2. **Scheduled CI** that runs `update-ubuntu.sh` and checks the pins against
-   endoflife.date (A4). It gives step 3 a baseline.
+   endoflife.date (A4). It gives step 4 a baseline.
 3. ~~Decide D1–D5~~. Done 2026-12-20 (ADRs 0020–0024).
 4. **mise on Ubuntu,** on a branch (A1, A2, T3, ADR 0020). Measure the lines removed.
    Check the CI rerun stays quiet and the audit can use `mise outdated`.
