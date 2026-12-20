@@ -46,11 +46,22 @@ export GIT_EMAIL="your@email.com"
 bash setup-ubuntu.sh
 ```
 
-After the script finishes it prints your SSH public key and next steps.
+After the script finishes it prints next steps (and, with signing on, your SSH public key).
 
 ### Signing commits
 
-Commits and tags are SSH-signed with `~/.ssh/id_ed25519`
+Commits are **not signed by default**
+([ADR 0029](adr/0029-commit-signing-off-by-default.md)): git logs in over HTTPS
+through the Credential Manager, and Azure DevOps ignores signatures anyway. Turn it
+on when a repo's branch protection requires signed commits, or you want GitHub's
+Verified badge:
+
+```bash
+GIT_SIGN_COMMITS=true bash setup-ubuntu.sh     # or set it in PARAMETERS
+```
+
+Run it in a terminal: it creates the key with a passphrase (keep it in 1Password).
+Commits and tags are then SSH-signed with `~/.ssh/id_ed25519`
 ([ADR 0022](adr/0022-ssh-key-for-signing-only-through-an-agent.md)):
 
 - **GitHub:** add the public key under Settings → SSH and GPG keys → *New SSH key*,
@@ -67,7 +78,9 @@ Commits and tags are SSH-signed with `~/.ssh/id_ed25519`
 - **Dev containers:** VS Code forwards the agent into the container. `user.signingkey`
   holds the key itself (`key::ssh-ed25519 …`), not a path, so signing works there as
   well.
-- **Turning it off:** set `GIT_SIGN_COMMITS=false`.
+- **Turning it off again:** `git config --global --unset commit.gpgsign` and
+  `--unset tag.gpgsign`, then leave `GIT_SIGN_COMMITS` at `false`. Setup never turns
+  off signing an earlier run turned on; the audit reports it as info.
 
 ## What gets installed and configured
 
@@ -85,8 +98,8 @@ Commits and tags are SSH-signed with `~/.ssh/id_ed25519`
 | Per-folder env | mise (`mise.toml` `[env]`, the devbox convention, same as pwsh); direnv for repos that ship their own `.envrc` |
 | Azure | Azure CLI (Microsoft's apt repo, extensions in one shared `AZURE_EXTENSION_DIR`), `azd` signing in through az; an az login per folder via mise (below) |
 | Containers | verifies docker answers — on WSL, that Rancher Desktop's docker is wired in |
-| Git | user config (on WSL auto-detected from Windows), defaults, SSH commit signing, on WSL HTTPS auth via the Windows Git Credential Manager |
-| SSH | an ed25519 key that **signs** commits — git logs in over HTTPS, not SSH. It gets a passphrase, so setup creates it only in a terminal; an older key without one is offered `ssh-keygen -p`. Git signs through an agent: `devbox-ssh-agent.service` (a systemd user unit), or the session's own agent when it has one. See [Signing commits](#signing-commits) |
+| Git | user config (on WSL auto-detected from Windows), defaults, SSH commit signing (opt-in), on WSL HTTPS auth via the Windows Git Credential Manager |
+| SSH | only with `GIT_SIGN_COMMITS=true` (off by default): an ed25519 key that **signs** commits — git logs in over HTTPS, not SSH. It gets a passphrase, so setup creates it only in a terminal; an older key without one is offered `ssh-keygen -p`. Git signs through an agent: `devbox-ssh-agent.service` (a systemd user unit), or the session's own agent when it has one. See [Signing commits](#signing-commits) |
 | System | on WSL: /etc/wsl.conf (automount metadata, systemd — merged key by key, other settings kept) |
 
 Keyboard shortcuts and how-tos for the shell tools are in the
@@ -198,7 +211,7 @@ are needed for common adjustments.
 Set `INSTALL_KUBECTL=false` to skip Kubernetes tools; toggle `INSTALL_DOTNET` /
 `INSTALL_PYTHON` (or pin `DOTNET_SDK_VERSION`; a machine with apt's `dotnet-sdk-*`
 from an older setup is offered a move to `~/.dotnet` — `MIGRATE_APT_DOTNET=yes|no`
-answers for it); set `GIT_SIGN_COMMITS=false` to skip SSH commit signing; change
+answers for it); set `GIT_SIGN_COMMITS=true` to SSH-sign commits; change
 `STARSHIP_PRESET` to any name from [starship.rs/presets](https://starship.rs/presets/)
 (or empty for the built-in default); set `WSL_ENABLE_SYSTEMD=false` on older
 Windows builds.

@@ -380,8 +380,17 @@ if [[ "$CHECK_CONFIG" == "true" ]]; then
   fi
 
   # Commit signing (ADR 0022): the key itself in user.signingkey (key::, so a dev
-  # container's forwarded agent can sign too), and an agent to sign through.
-  if command -v git >/dev/null 2>&1 && grep -qE '^GIT_SIGN_COMMITS="\$\{GIT_SIGN_COMMITS:-true\}"' "$SETUP"; then
+  # container's forwarded agent can sign too), and an agent to sign through. Off by
+  # default (ADR 0029): checked when GIT_SIGN_COMMITS is true in the environment or
+  # as setup's default, the same way setup itself reads it.
+  sign_commits="${GIT_SIGN_COMMITS:-$(sed -nE 's/^GIT_SIGN_COMMITS="\$\{GIT_SIGN_COMMITS:-([a-z]+)\}".*/\1/p' "$SETUP")}"
+  if command -v git >/dev/null 2>&1 && [[ "$sign_commits" != "true" ]]; then
+    # Earlier setups turned signing on; setup leaves that in place rather than undo it.
+    if [[ "$(git config --global --get commit.gpgsign 2>/dev/null)" == "true" ]]; then
+      report_info "git commit.gpgsign is on, though setup no longer turns signing on (ADR 0029) — keep it: GIT_SIGN_COMMITS=true bash setup-ubuntu.sh; or turn it off: git config --global --unset commit.gpgsign"
+    fi
+  fi
+  if command -v git >/dev/null 2>&1 && [[ "$sign_commits" == "true" ]]; then
     ssh_key="${SSH_KEY_PATH:-$HOME/.ssh/id_ed25519}"   # setup-ubuntu.sh's default
     if [[ ! -f "$ssh_key.pub" ]]; then
       report_info "No SSH key at $ssh_key — commits are not signed. bash setup-ubuntu.sh in a terminal creates one (with a passphrase)."

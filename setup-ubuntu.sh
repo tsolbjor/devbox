@@ -153,11 +153,13 @@ CONFIGURE_WSL_CONF="${CONFIGURE_WSL_CONF:-auto}"   # merge /etc/wsl.conf — aut
 WSL_ENABLE_SYSTEMD="${WSL_ENABLE_SYSTEMD:-true}"   # requires Windows 11 22H2+ / WSL 2.0
 SET_ZSH_DEFAULT="${SET_ZSH_DEFAULT:-true}"
 SET_GIT_DEFAULTS="${SET_GIT_DEFAULTS:-true}"
-ENSURE_SSH_KEY="${ENSURE_SSH_KEY:-true}"           # the key that signs commits (ADR 0022) — created with a
+GIT_SIGN_COMMITS="${GIT_SIGN_COMMITS:-false}"     # SSH-sign commits/tags through an agent (ADR 0029: off by
+                                                  # default; true also turns on the key and agent below)
+ENSURE_SSH_KEY="${ENSURE_SSH_KEY:-$GIT_SIGN_COMMITS}"   # the key that signs commits (ADR 0022) — created with a
                                                   # passphrase, so only in a terminal; git logs in over HTTPS
 ADD_SSH_KEY_PASSPHRASE="${ADD_SSH_KEY_PASSPHRASE:-ask}"   # ask | yes | no — offer `ssh-keygen -p` for an existing
                                                           # key that has no passphrase (never changed silently)
-ENSURE_SSH_AGENT="${ENSURE_SSH_AGENT:-true}"       # a systemd user ssh-agent (devbox-ssh-agent.service) that the
+ENSURE_SSH_AGENT="${ENSURE_SSH_AGENT:-$GIT_SIGN_COMMITS}"   # a systemd user ssh-agent (devbox-ssh-agent.service) that the
                                                   # rc points SSH_AUTH_SOCK at, unless the session has an agent
 INSTALL_DOTNET="${INSTALL_DOTNET:-true}"
 DOTNET_SDK_VERSION="${DOTNET_SDK_VERSION:-10.0}"  # current LTS, supported to Nov 2028. 8.0 is the previous
@@ -174,7 +176,6 @@ INSTALL_DOTNET_TOOLS="${INSTALL_DOTNET_TOOLS:-true}"  # .NET global tools, liste
                                                       # (the NuGet counterpart to ncu), dotnet-ef, linux-dev-certs
 INSTALL_PYTHON="${INSTALL_PYTHON:-true}"          # python3 venv/pip + pipx + uv
 DOCKER_CHECK="${DOCKER_CHECK:-true}"              # verify docker answers (on WSL: Rancher Desktop's integration)
-GIT_SIGN_COMMITS="${GIT_SIGN_COMMITS:-true}"      # SSH-sign commits/tags with that key, through the agent
 USE_WINDOWS_GCM="${USE_WINDOWS_GCM:-auto}"        # HTTPS git auth via Git for Windows' Credential Manager
                                                   # (Entra/browser sign-in; Azure DevOps and GitHub) — auto: on WSL only
 
@@ -2562,8 +2563,10 @@ if [[ -f "${SSH_KEY_PATH}.pub" && "$SET_GIT_DEFAULTS" == "true" && "$GIT_SIGN_CO
   echo "    Signing Key) → https://github.com/settings/keys — git itself logs in over HTTPS."
   echo "    $(cat "${SSH_KEY_PATH}.pub")"
   echo "    Commits are signed through the agent: load the key once per sign-in with: ssh-add"
-else
+elif [[ "$GIT_SIGN_COMMITS" == "true" ]]; then
   echo " 1. To sign commits, rerun this in a terminal: it creates an SSH key with a passphrase"
+else
+  echo " 1. Commits are not signed (ADR 0029). To sign them: GIT_SIGN_COMMITS=true bash setup-ubuntu.sh"
 fi
 echo " 2. Authenticate GitHub CLI: gh auth login"
 echo " 3. Clone repos into: $CODE_DIR"
