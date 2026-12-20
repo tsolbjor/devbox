@@ -186,7 +186,8 @@ These block or shape other items. All five were decided on 2026-12-20, each with
       forwarded agent.
     - New keys get a passphrase. Existing keys are offered `ssh-keygen -p`
       (`ADD_SSH_KEY_PASSPHRASE=ask|yes|no`).
-- [ ] **B7. `safe.directory ~/code` does nothing useful.** `setup-ubuntu.sh:305-315`
+- [x] **B7. `safe.directory ~/code` does nothing useful.** Done 2026-12-20: the step is
+  removed. An entry left by earlier runs is harmless, so nothing removes it. `setup-ubuntu.sh:305-315`
   adds an exact `~/code` entry, called at `:2396`. Its comment says it is for `/mnt/c`
   and `\\wsl$` repos, which `~/code` is neither. An exact entry only covers a repo at
   exactly that path, and repos on ext4 are owned by the user anyway. Remove it, or

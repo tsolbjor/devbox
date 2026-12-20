@@ -302,18 +302,6 @@ detect_windows_git_identity() {
   fi
 }
 
-ensure_git_safe_directory() {
-  # Repos on /mnt/c or accessed across the \\wsl$ boundary can trip Git's
-  # "dubious ownership" guard. Mark CODE_DIR trusted (idempotent — no duplicate entry).
-  local dir="$1"
-  if git config --global --get-all safe.directory 2>/dev/null | grep -qxF "$dir"; then
-    echo "✓ git safe.directory already set: $dir"
-  else
-    echo "→ Marking git safe.directory: $dir"
-    git config --global --add safe.directory "$dir"
-  fi
-}
-
 # HTTPS remotes authenticate through the Windows Git Credential Manager that Git
 # for Windows ships (setup-windows.ps1 installs it): browser/Entra sign-in, tokens
 # kept in the Windows credential store, one login shared by both sides. The SSH
@@ -2402,7 +2390,6 @@ if [[ "$SET_GIT_DEFAULTS" == "true" ]]; then
   ensure_git_config "core.autocrlf" "$GIT_AUTOCRLF"
   ensure_git_config "pull.rebase" "false"
   ensure_git_config "push.autoSetupRemote" "true"
-  ensure_git_safe_directory "$CODE_DIR"
   if [[ "$USE_WINDOWS_GCM" == "true" ]]; then
     ensure_git_credential_manager
   fi
