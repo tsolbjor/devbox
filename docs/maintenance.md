@@ -132,13 +132,13 @@ hibernation. Why the scripts are built this way: [ADR 0015](adr/0015-cleanup-scr
 
 ## Version pins
 
-`setup-ubuntu.sh` pins the .NET SDK, kubectl and Node major versions. A rerun
-never swaps what an existing machine runs out from under you; the audit reports
-the gap, and reconciling it is an explicit step
+`setup-ubuntu.sh` pins the .NET SDK, kubectl and Node major versions. The audit
+reports any gap. For Node, a rerun never moves the default out from under you:
+reconciling it is an explicit step
 ([ADR 0011](adr/0011-reconcile-version-pins-explicitly.md)):
 
 ```bash
-bash update-ubuntu.sh --pins      # asks before each; --pins-yes to accept all
+bash update-ubuntu.sh --pins      # asks first; --pins-yes to accept
 ```
 
 - **.NET** needs no flag: SDKs install side by side, so a plain
@@ -148,7 +148,10 @@ bash update-ubuntu.sh --pins      # asks before each; --pins-yes to accept all
   directory. A setup rerun installs the pinned major alongside; `--pins` makes it
   the default. npm globals live in `~/.local` (`%APPDATA%\npm` on Windows),
   shared by every Node version, so they survive both.
-- **kubectl** replaces the installed minor, so only `--pins` moves it.
+- **kubectl** comes from mise, with the pin as a version prefix: `update-ubuntu.sh`
+  keeps it on that minor's newest patch, and a new pin installs beside the old minor
+  on the next `bash setup-ubuntu.sh` ([ADR 0025](adr/0025-kubectl-follows-its-pin-through-mise.md)).
+  A client folder's own `mise.toml` can pin the kubectl its cluster needs.
 
 ## Silencing what is neither
 

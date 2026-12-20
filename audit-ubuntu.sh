@@ -192,6 +192,18 @@ if [[ "$CHECK_CLIS" == "true" ]]; then
         "fix: bash setup-ubuntu.sh   (removes the copies earlier setups wrote; remove any other yourself)"
       mise_ok=false
     done
+    # The apt packages and sources earlier setups used for these tools, parsed out
+    # of setup's LEGACY_APT_TOOLS: once mise provides the tool, setup removes them.
+    while IFS='|' read -r pkg bin files; do
+      [[ -n "$pkg" ]] || continue
+      in_list "$bin" "${mise_bins[@]}" || continue
+      left=""
+      [[ "$(dpkg-query -W -f='${Status}' "$pkg" 2>/dev/null)" == "install ok installed" ]] && left="the apt package"
+      for f in $files; do [[ -e "$f" ]] && left="${left:+$left, }$f"; done
+      [[ -n "$left" ]] || continue
+      report_drift "$bin: $left still installed beside mise's" "fix: bash setup-ubuntu.sh   (purges the package, removes its apt source)"
+      mise_ok=false
+    done < <(sed -n '/^LEGACY_APT_TOOLS=(/,/^)/p' "$SETUP" | grep -oE '"[^"]+"' | tr -d '"')
     [[ "$mise_ok" == "true" ]] && report_ok "${#mise_bins[@]} CLI tools from mise, as setup-ubuntu.sh lists them."
     mise_outdated=$(cd "$HOME" && mise outdated --json 2>/dev/null \
       | jq -r --arg f "$MISE_TOOLS_FILE" 'to_entries[] | select(.value.source.path == $f) | "\(.key) \(.value.current) → \(.value.latest)"' 2>/dev/null || true)
@@ -606,7 +618,7 @@ if [[ "$CHECK_PINS" == "true" ]]; then
   if [[ -n "$want_kubectl" && -z "$kubectl_bin" ]]; then
     if command -v kubectl >/dev/null 2>&1; then
       report_drift "kubectl: only a Windows copy on PATH ($(command -v kubectl)), none in the distro" \
-        "fix: bash setup-ubuntu.sh   (installs the pinned ${want_kubectl} from the Kubernetes apt repo)"
+        "fix: bash setup-ubuntu.sh   (installs the pinned ${want_kubectl} through mise)"
     else
       report_drift "kubectl not installed" "fix: bash setup-ubuntu.sh"
     fi
@@ -614,14 +626,9 @@ if [[ "$CHECK_PINS" == "true" ]]; then
     have=$("$kubectl_bin" version --client 2>/dev/null | grep -oE 'v[0-9]+\.[0-9]+' | head -1)
     [[ "$have" == "$want_kubectl" ]] \
       && report_ok "kubectl ${want_kubectl} installed." \
-      || pin_drift "kubectl" "$want_kubectl" "${have:-unknown}"
-    # The apt source pins the minor the repo serves; upgrading the binary without
-    # it just reinstalls the old one on the next apt upgrade.
-    repo=$(grep -oE 'stable:/v[0-9]+\.[0-9]+' /etc/apt/sources.list.d/kubernetes.list 2>/dev/null | head -1 | sed 's|stable:/||')
-    if [[ -n "$repo" && "$repo" != "$want_kubectl" ]]; then
-      report_drift "kubectl apt repo still serves $repo (pin is $want_kubectl)" \
-        "fix: bash update-ubuntu.sh --pins"
-    fi
+      || report_drift "kubectl: pinned ${want_kubectl}, installed ${have:-unknown}" \
+           "fix:  bash setup-ubuntu.sh   (mise installs the pinned minor beside the old one)" \
+           "keep: change KUBECTL_VERSION in setup-ubuntu.sh"
   fi
 
   want_node=$(setup_pin NODE_MAJOR_VERSION)

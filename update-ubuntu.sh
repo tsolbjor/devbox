@@ -18,11 +18,11 @@ UPDATE_DOTNET_TOOLS="${UPDATE_DOTNET_TOOLS:-true}"   # dotnet tool update -g, pe
 UPDATE_NODE="${UPDATE_NODE:-true}"                   # fnm itself + latest patch of the default Node major
 FNM_DIR="${FNM_DIR:-$HOME/.local/share/fnm}"         # keep in step with setup-ubuntu.sh
 
-# Major-version moves for the node / kubectl pins in setup-ubuntu.sh. OFF by
-# default and never part of a routine refresh: kubectl's rewrites an apt source
-# and replaces the installed minor, node's moves the fnm default every new shell
-# gets, so each one asks first. (The dotnet pin is
-# not here — SDKs coexist, so ensure_dotnet handles that on a plain setup rerun.)
+# Major-version move for the node pin in setup-ubuntu.sh. OFF by default and
+# never part of a routine refresh: it moves the fnm default every new shell gets,
+# so it asks first. (The dotnet and kubectl pins are not here: SDKs coexist, so
+# ensure_dotnet handles a new one on a plain setup rerun, and kubectl comes from
+# mise, whose config setup rewrites from the pin.)
 UPDATE_PINS="${UPDATE_PINS:-false}"                  # --pins
 PINS_ASSUME_YES="${PINS_ASSUME_YES:-false}"          # --pins-yes: take every prompt as yes
 UPDATE_OMZ="${UPDATE_OMZ:-true}"                   # oh-my-zsh self-update (git pull of ~/.oh-my-zsh)
@@ -50,8 +50,8 @@ Usage: update-ubuntu.sh [options]
   --skip-dotnet        Skip .NET SDK update (newest feature band per major)
   --skip-dotnet-tools  Skip .NET global tool updates
   --skip-node          Skip fnm + Node patch update
-  --pins               Offer to move node/kubectl to the versions pinned in
-                       setup-ubuntu.sh (asks before each; off by default)
+  --pins               Offer to move the fnm default Node to the major pinned
+                       in setup-ubuntu.sh (asks first; off by default)
   --pins-yes           As --pins, but answer yes to every prompt
   --skip-omz           Skip oh-my-zsh update
   --skip-npm-globals   Skip global npm package update
@@ -450,47 +450,7 @@ update_pins() {
   # Parsed, not duplicated: the pin lives in setup-ubuntu.sh alone.
   setup_pin() { grep -m1 "^${1}=" "$setup" | sed -e 's/^[^:]*:-//' -e 's/}.*//'; }
 
-  local want have kubectl_bin
-  # --- kubectl ---
-  # Only a kubectl inside the distro counts. On WSL, Rancher Desktop's Windows
-  # copy under /mnt/c is on PATH too; reading its version made --pins "upgrade"
-  # an apt package that was never installed and report success (B5).
-  want=$(setup_pin KUBECTL_VERSION || true)
-  kubectl_bin=$(type -aP kubectl 2>/dev/null | grep -v '^/mnt/' | head -1 || true)
-  have=""
-  if [[ -z "$kubectl_bin" ]]; then
-    if ensure_command kubectl; then
-      echo "⚠ only a Windows kubectl is on PATH ($(command -v kubectl)) — run bash setup-ubuntu.sh to install the pinned ${want}"
-    else
-      echo "✓ kubectl not installed, skipping (bash setup-ubuntu.sh installs it)"
-    fi
-  elif [[ "$(dpkg-query -W -f='${Status}' kubectl 2>/dev/null)" != "install ok installed" ]]; then
-    echo "⚠ ${kubectl_bin} is not from the Kubernetes apt repo — leaving it as it is"
-  else
-    have=$("$kubectl_bin" version --client 2>/dev/null | grep -oE 'v[0-9]+\.[0-9]+' | head -1 || true)
-  fi
-  if [[ -n "$want" && -n "$have" && "$have" != "$want" ]]; then
-    echo "→ kubectl ${have} installed, pin is ${want}"
-    echo "  This rewrites /etc/apt/sources.list.d/kubernetes.list and its keyring,"
-    echo "  then upgrades the kubectl package. kubectl must stay within one minor"
-    echo "  of your clusters, so check them before moving more than one release."
-    if confirm_pin; then
-      sudo rm -f /etc/apt/keyrings/kubernetes-apt-keyring.gpg
-      sudo mkdir -p /etc/apt/keyrings
-      curl -fsSL "https://pkgs.k8s.io/core:/stable:/${want}/deb/Release.key" \
-        | sudo gpg --dearmor -o /etc/apt/keyrings/kubernetes-apt-keyring.gpg
-      echo "deb [signed-by=/etc/apt/keyrings/kubernetes-apt-keyring.gpg] https://pkgs.k8s.io/core:/stable:/${want}/deb/ /" \
-        | sudo tee /etc/apt/sources.list.d/kubernetes.list > /dev/null
-      sudo apt-get update -y
-      sudo apt-get install -y --only-upgrade kubectl
-      echo "✓ kubectl now $("$kubectl_bin" version --client 2>/dev/null | grep -oE 'v[0-9]+\.[0-9]+\.[0-9]+' | head -1)"
-    else
-      echo "  skipped"
-    fi
-  elif [[ -n "$have" ]]; then
-    echo "✓ kubectl already at the pinned ${want}"
-  fi
-
+  local want
   # --- node ---
   # Side by side under fnm: the new major is installed next to the old one and
   # nothing is removed. What moves is the default — every new shell, and every

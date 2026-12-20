@@ -49,14 +49,14 @@ APT_PACKAGES=(
 # Optional installs
 INSTALL_GITHUB_CLI="${INSTALL_GITHUB_CLI:-true}"
 INSTALL_KUBECTL="${INSTALL_KUBECTL:-true}"
-KUBECTL_VERSION="${KUBECTL_VERSION:-v1.37}"   # Kubernetes minor version for apt repo. Keep within one
+KUBECTL_VERSION="${KUBECTL_VERSION:-v1.37}"   # kubectl minor, a mise version prefix (newest 1.37.x). Keep within one
                                               # minor of the clusters you talk to (kubectl skew policy);
                                               # upstream supports only the newest three. https://kubernetes.io/releases/
 INSTALL_HELM="${INSTALL_HELM:-true}"
 INSTALL_K9S="${INSTALL_K9S:-true}"
 INSTALL_KUBECTX="${INSTALL_KUBECTX:-true}"
 INSTALL_KUBELOGIN="${INSTALL_KUBELOGIN:-true}"    # Entra ID credential plugin — required by kubectl against AKS
-INSTALL_OPENTOFU="${INSTALL_OPENTOFU:-true}"      # `tofu` — Terraform-compatible IaC, from OpenTofu's apt repo
+INSTALL_OPENTOFU="${INSTALL_OPENTOFU:-true}"      # `tofu` — Terraform-compatible IaC
 INSTALL_AZURE_CLI="${INSTALL_AZURE_CLI:-true}"    # `az`, from Microsoft's apt repo. Extensions go to one shared
                                                   # AZURE_EXTENSION_DIR, so a per-folder AZURE_CONFIG_DIR keeps them
 INSTALL_MISE="${INSTALL_MISE:-true}"              # per-folder environment: a trusted mise.toml's [env] — e.g. a
@@ -367,69 +367,6 @@ ensure_command() {
   command -v "$1" >/dev/null 2>&1
 }
 
-# The first copy of a command on PATH that lives in the distro itself. On WSL
-# the Windows PATH is appended, and Rancher Desktop puts Linux builds of kubectl
-# and helm under /mnt/c/.../resources/linux/bin. Counting that copy as installed
-# meant the pinned kubectl was never installed in WSL (stack review B5).
-linux_command_path() {
-  type -aP "$1" 2>/dev/null | grep -v '^/mnt/' | head -1 | grep .
-}
-
-ensure_kubectl() {
-  local existing
-  if existing=$(linux_command_path kubectl); then
-    echo "✓ kubectl already installed ($existing)"
-    return
-  fi
-  echo "→ Installing kubectl (${KUBECTL_VERSION})"
-  if [[ ! -f /etc/apt/keyrings/kubernetes-apt-keyring.gpg ]]; then
-    sudo mkdir -p /etc/apt/keyrings
-    curl -fsSL "https://pkgs.k8s.io/core:/stable:/${KUBECTL_VERSION}/deb/Release.key" \
-      | sudo gpg --dearmor -o /etc/apt/keyrings/kubernetes-apt-keyring.gpg
-  fi
-  if [[ ! -f /etc/apt/sources.list.d/kubernetes.list ]]; then
-    echo "deb [signed-by=/etc/apt/keyrings/kubernetes-apt-keyring.gpg] https://pkgs.k8s.io/core:/stable:/${KUBECTL_VERSION}/deb/ /" \
-      | sudo tee /etc/apt/sources.list.d/kubernetes.list > /dev/null
-    sudo apt-get update -y
-  fi
-  sudo apt-get install -y kubectl
-  echo "✓ kubectl installed"
-}
-
-# Helm's apt repo moved from baltocdn.com to Buildkite, with a new signing key.
-# The old host now serves an incomplete TLS chain, so a machine still carrying
-# its source fails *every* `apt-get update`, not just helm's — hence the source
-# is migrated even when helm is already installed.
-ensure_helm() {
-  local list=/etc/apt/sources.list.d/helm-stable-debian.list key=/usr/share/keyrings/helm.gpg
-  local migrate=false
-  if [[ -f "$list" ]] && grep -q 'baltocdn' "$list"; then
-    echo "→ Moving the helm apt source off the retired baltocdn.com to Buildkite"
-    sudo rm -f "$list" "$key"
-    migrate=true
-  fi
-  if ensure_command helm && [[ "$migrate" == "false" ]]; then
-    echo "✓ helm already installed"
-    return
-  fi
-  if [[ ! -f "$key" ]]; then
-    curl -fsSL https://packages.buildkite.com/helm-linux/helm-debian/gpgkey \
-      | gpg --dearmor | sudo tee "$key" > /dev/null
-  fi
-  if [[ ! -f "$list" ]]; then
-    echo "deb [signed-by=$key] https://packages.buildkite.com/helm-linux/helm-debian/any/ any main" \
-      | sudo tee "$list" > /dev/null
-    sudo apt-get update -y
-  fi
-  if ensure_command helm; then
-    echo "✓ helm already installed; apt source migrated"
-    return
-  fi
-  echo "→ Installing helm"
-  sudo apt-get install -y helm
-  echo "✓ helm installed"
-}
-
 
 # Set `key = value` under [section] of an INI file IN PLACE, leaving every other
 # line alone: an existing key is rewritten where it sits, a missing one is added at
@@ -487,34 +424,6 @@ ensure_wsl_conf() {
   rm -f "$tmp"
   echo "✓ /etc/wsl.conf updated — run 'wsl --shutdown' from Windows then reopen WSL to apply."
   echo "  Note: network settings like mirrored mode and localhostForwarding belong in %UserProfile%/.wslconfig on Windows, not /etc/wsl.conf."
-}
-
-# From OpenTofu's own apt repo rather than the snap: apt works in the CI container
-# (no snapd there), and update-ubuntu.sh's apt upgrade then keeps it current.
-# Keyed on the apt package, not on `tofu` being on PATH, so an existing snap copy
-# does not stop the install; it is reported for removal instead.
-ensure_opentofu() {
-  if ! is_pkg_installed tofu; then
-    echo "→ Adding OpenTofu apt repo"
-    sudo install -m 0755 -d /etc/apt/keyrings
-    if [[ ! -f /etc/apt/keyrings/opentofu.gpg ]]; then
-      curl -fsSL https://get.opentofu.org/opentofu.gpg | sudo tee /etc/apt/keyrings/opentofu.gpg > /dev/null
-    fi
-    if [[ ! -f /etc/apt/keyrings/opentofu-repo.gpg ]]; then
-      curl -fsSL https://packages.opentofu.org/opentofu/tofu/gpgkey \
-        | sudo gpg --no-tty --batch --dearmor -o /etc/apt/keyrings/opentofu-repo.gpg
-    fi
-    sudo chmod a+r /etc/apt/keyrings/opentofu.gpg /etc/apt/keyrings/opentofu-repo.gpg
-    if [[ ! -f /etc/apt/sources.list.d/opentofu.list ]]; then
-      echo "deb [signed-by=/etc/apt/keyrings/opentofu.gpg,/etc/apt/keyrings/opentofu-repo.gpg] https://packages.opentofu.org/opentofu/tofu/any/ any main" \
-        | sudo tee /etc/apt/sources.list.d/opentofu.list > /dev/null
-      sudo apt-get update -y
-    fi
-  fi
-  ensure_pkg tofu
-  if command -v snap >/dev/null 2>&1 && snap list opentofu >/dev/null 2>&1; then
-    echo "⚠ the opentofu snap is installed too; the apt package now provides tofu — remove it: sudo snap remove opentofu"
-  fi
 }
 
 # True when an apt source under sources.list.d already points at the URL. Matched on
@@ -578,7 +487,10 @@ ensure_mise() {
 # function, so `--render-mise` reproduces it for the audit) and rewritten on every
 # run, like ~/.config/devbox/<shell>rc. mise reads every conf.d file as global
 # config, so ~/.config/mise/config.toml stays the user's own. `latest` floats, and
-# update-ubuntu.sh moves the tools with `mise upgrade`.
+# update-ubuntu.sh moves the tools with `mise upgrade`; kubectl's KUBECTL_VERSION is
+# a prefix, so `mise upgrade` takes it to the newest patch of that minor only, and a
+# new pin installs beside the old minor on the next setup run. A client folder's
+# own mise.toml can pin another kubectl, tofu or helm for its cluster.
 # Backends are aqua: the registry recipe names the checksums, signatures and
 # attestations mise verifies on download, where the hand-written installers this
 # replaces verified nothing. Every tool is named in full rather than by mise's
@@ -587,6 +499,10 @@ ensure_mise() {
 # Each entry: flag | tool | version | binaries it provides (for the audit's shadow
 # check and the cleanup of copies earlier setups wrote).
 MISE_TOOL_SPECS=(
+  "INSTALL_KUBECTL|aqua:kubernetes/kubectl|${KUBECTL_VERSION#v}|kubectl"
+  "INSTALL_HELM|aqua:helm/helm|latest|helm"
+  "INSTALL_OPENTOFU|aqua:opentofu/opentofu|latest|tofu"
+  "INSTALL_GITHUB_CLI|aqua:cli/cli|latest|gh"
   "INSTALL_KUBELOGIN|aqua:Azure/kubelogin|latest|kubelogin"
   "INSTALL_KUBECTX|aqua:ahmetb/kubectx|latest|kubectx"
   "INSTALL_KUBECTX|aqua:ahmetb/kubectx/kubens|latest|kubens"
@@ -601,6 +517,7 @@ MISE_TOOL_SPECS=(
   "INSTALL_SOPS|aqua:getsops/sops|latest|sops"
   "INSTALL_YAZI|aqua:sxyazi/yazi|latest|yazi ya"
   "INSTALL_ATUIN|aqua:atuinsh/atuin|latest|atuin"
+  "INSTALL_EZA|aqua:eza-community/eza|latest|eza"
 )
 MISE_TOOLS_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/mise/conf.d/devbox.toml"
 
@@ -614,6 +531,18 @@ LEGACY_RELEASE_BINS=(
   /usr/local/bin/glow /usr/local/bin/yq /usr/local/bin/sops /usr/local/bin/yazi
   /usr/local/bin/ya /usr/local/bin/atuin
   "$HOME/.local/bin/zoxide" "$HOME/.local/bin/starship"
+)
+
+# The apt packages earlier setups installed these tools from, each with the source
+# list and keyring setup added for it: purged, and the files removed, once mise
+# provides the tool. Left in place they would keep a second copy current (and
+# kubectl's source pins a minor). Each entry: package | binary | files.
+LEGACY_APT_TOOLS=(
+  "kubectl|kubectl|/etc/apt/sources.list.d/kubernetes.list /etc/apt/keyrings/kubernetes-apt-keyring.gpg"
+  "helm|helm|/etc/apt/sources.list.d/helm-stable-debian.list /usr/share/keyrings/helm.gpg"
+  "tofu|tofu|/etc/apt/sources.list.d/opentofu.list /etc/apt/keyrings/opentofu.gpg /etc/apt/keyrings/opentofu-repo.gpg"
+  "gh|gh|/etc/apt/sources.list.d/github-cli.list /usr/share/keyrings/githubcli-archive-keyring.gpg"
+  "eza|eza|/etc/apt/sources.list.d/gierens.list /etc/apt/keyrings/gierens.gpg"
 )
 
 mise_shims_dir() {
@@ -698,6 +627,23 @@ ensure_mise_tools() {
     (cd "$HOME" && mise which "$bin" >/dev/null 2>&1) || continue
     echo "→ Removing $path — mise provides $bin now"
     if [[ "$path" == /usr/local/* ]]; then sudo rm -f "$path"; else rm -f "$path"; fi
+  done
+
+  local entry pkg files file leftover
+  for entry in "${LEGACY_APT_TOOLS[@]}"; do
+    IFS='|' read -r pkg bin files <<<"$entry"
+    leftover=()
+    for file in $files; do [[ -e "$file" ]] && leftover+=("$file"); done
+    is_pkg_installed "$pkg" || (( ${#leftover[@]} )) || continue
+    (cd "$HOME" && mise which "$bin" >/dev/null 2>&1) || continue
+    if is_pkg_installed "$pkg"; then
+      echo "→ Removing the apt $pkg — mise provides $bin now"
+      sudo apt-get purge -y "$pkg"
+    fi
+    if (( ${#leftover[@]} )); then
+      echo "→ Removing the $pkg apt source: ${leftover[*]}"
+      sudo rm -f "${leftover[@]}"
+    fi
   done
 }
 
@@ -1087,28 +1033,6 @@ ensure_bat() {
     fi
   fi
 }
-
-ensure_eza() {
-  if ensure_command eza; then
-    echo "✓ eza already installed"
-  else
-    echo "→ Installing eza (gierens apt repo)"
-    sudo mkdir -p /etc/apt/keyrings
-    if [[ ! -f /etc/apt/keyrings/gierens.gpg ]]; then
-      curl -fsSL https://raw.githubusercontent.com/eza-community/eza/main/deb.asc \
-        | sudo gpg --dearmor -o /etc/apt/keyrings/gierens.gpg
-      sudo chmod 0644 /etc/apt/keyrings/gierens.gpg
-    fi
-    if [[ ! -f /etc/apt/sources.list.d/gierens.list ]]; then
-      echo "deb [signed-by=/etc/apt/keyrings/gierens.gpg] http://deb.gierens.de stable main" \
-        | sudo tee /etc/apt/sources.list.d/gierens.list > /dev/null
-      sudo apt-get update -y
-    fi
-    sudo apt-get install -y eza
-    echo "✓ eza installed"
-  fi
-}
-
 
 # delta comes from mise (ensure_mise_tools); this wires it into git as the diff pager.
 configure_delta() {
@@ -2213,17 +2137,12 @@ fi
 TOTAL_STEPS=7  # apt update, base packages, zsh, fd shim, code dir, shell config, Done
 [[ "$CONFIGURE_WSL_CONF" == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
 [[ "$SET_GIT_DEFAULTS"   == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
-[[ "$INSTALL_GITHUB_CLI" == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
-[[ "$INSTALL_KUBECTL"    == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
-[[ "$INSTALL_HELM"       == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
-[[ "$INSTALL_OPENTOFU"   == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
 [[ "$INSTALL_AZURE_CLI"  == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
 [[ "$INSTALL_MISE"       == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
 [[ "$INSTALL_1PASSWORD_CLI" == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
 [[ "$INSTALL_1PASSWORD_APP" == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
 [[ "$INSTALL_STARSHIP"   == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
 [[ "$INSTALL_BAT"         == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
-[[ "$INSTALL_EZA"         == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
 [[ "$INSTALL_DELTA"       == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
 [[ "$INSTALL_ATUIN"       == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
 [[ "$INSTALL_OMZ"         == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
@@ -2311,41 +2230,6 @@ if [[ "$SET_GIT_DEFAULTS" == "true" ]]; then
   fi
 fi
 
-if [[ "$INSTALL_GITHUB_CLI" == "true" ]]; then
-  log "Installing GitHub CLI (gh)"
-  if ensure_command gh; then
-    echo "✓ gh already installed"
-  else
-    echo "→ Adding GitHub CLI official apt repo"
-    if [[ ! -f /usr/share/keyrings/githubcli-archive-keyring.gpg ]]; then
-      curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg \
-        | sudo dd of=/usr/share/keyrings/githubcli-archive-keyring.gpg
-      sudo chmod go+r /usr/share/keyrings/githubcli-archive-keyring.gpg
-    fi
-    if [[ ! -f /etc/apt/sources.list.d/github-cli.list ]]; then
-      echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" \
-        | sudo tee /etc/apt/sources.list.d/github-cli.list > /dev/null
-      sudo apt-get update -y
-    fi
-    sudo apt-get install -y gh
-  fi
-fi
-
-if [[ "$INSTALL_KUBECTL" == "true" ]]; then
-  log "Installing kubectl"
-  ensure_kubectl
-fi
-
-if [[ "$INSTALL_HELM" == "true" ]]; then
-  log "Installing helm"
-  ensure_helm
-fi
-
-if [[ "$INSTALL_OPENTOFU" == "true" ]]; then
-  log "Installing OpenTofu"
-  ensure_opentofu
-fi
-
 if [[ "$INSTALL_AZURE_CLI" == "true" ]]; then
   log "Installing Azure CLI"
   ensure_azure_cli
@@ -2375,11 +2259,6 @@ fi
 if [[ "$INSTALL_BAT" == "true" ]]; then
   log "Installing bat"
   ensure_bat
-fi
-
-if [[ "$INSTALL_EZA" == "true" ]]; then
-  log "Installing eza"
-  ensure_eza
 fi
 
 if [[ "$INSTALL_DELTA" == "true" ]]; then
