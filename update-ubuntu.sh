@@ -778,7 +778,7 @@ update_pins() {
     else
       echo "✓ kubectl not installed, skipping (bash setup-ubuntu.sh installs it)"
     fi
-  elif ! dpkg-query -W -f='${Status}' kubectl 2>/dev/null | grep -q 'install ok installed'; then
+  elif [[ "$(dpkg-query -W -f='${Status}' kubectl 2>/dev/null)" != "install ok installed" ]]; then
     echo "⚠ ${kubectl_bin} is not from the Kubernetes apt repo — leaving it as it is"
   else
     have=$("$kubectl_bin" version --client 2>/dev/null | grep -oE 'v[0-9]+\.[0-9]+' | head -1 || true)

@@ -294,6 +294,13 @@ These block or shape other items. All five were decided on 2026-12-20, each with
   tag verifiable with `gh release verify`. The Nerd Font zip (`:529`) and
   `claude.ai/install.ps1` (`:1423`) are not hash-checked. Claude publishes a GPG-signed
   checksum manifest that could be used.
+- [ ] **`grep -q` at the end of a pipe under `pipefail`** (found 2026-12-20 by
+  shellcheck 0.11's SC2337, newer than CI's). `grep -q` exits at the first match. The
+  command feeding it can then die of SIGPIPE, and with `pipefail` the whole pipeline
+  counts as failed even though it matched. Sites: `setup-ubuntu.sh:855`, `:2011`,
+  `:2026`, `:2056`, `:2193`, and `audit-ubuntu.sh:335`, `:535`. The outputs are small,
+  so it rarely fires. Fix: compare a captured `$(...)`, or use `grep -c`. Pin the CI
+  shellcheck version so new rules arrive on purpose.
 - [ ] **`C:\DevDrives` inherits `C:\` permissions,** but the boot task mounts the VHDX
   as SYSTEM. Tighten its ACL.
 - [ ] **The expandable VHDX never shrinks after files are deleted.**
