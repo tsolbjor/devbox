@@ -449,7 +449,9 @@ CLI, uv, atuin, Claude Code (native installer), pwsh 7, VS Code, PowerToys, 1Pas
   goes away. Without it, trim.
 
 **Watch, no action now:**
-- [ ] **T8. Corepack is no longer bundled from Node 25.** Node 24 is fine. When
+- [x] **T8. Corepack is no longer bundled from Node 25.** Done 2026-12-20: the default
+  moved to 26, and `ensure_node` installs `corepack` as a global (not enabled).
+  Original note: Node 24 is fine. When
   `NODE_MAJOR_VERSION` moves to 26, add `npm i -g corepack` for repos that pin a
   pnpm/yarn version through `packageManager`. Check also whether 26 is LTS yet.
 - **WSL containers (`wslc`).** GA in WSL 3.0.1 (2026-09) and needs no separate engine,

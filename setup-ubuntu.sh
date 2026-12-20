@@ -119,8 +119,9 @@ SHELL_HISTORY_SIZE="${SHELL_HISTORY_SIZE:-200000}"          # HISTSIZE/SAVEHIST 
 ZSH_AUTOSUGGEST_COLOR="${ZSH_AUTOSUGGEST_COLOR:-fg=#7f849c}"
 
 INSTALL_NODE="${INSTALL_NODE:-true}"             # Node via fnm (per-project versions; see ensure_node)
-NODE_MAJOR_VERSION="${NODE_MAJOR_VERSION:-24}"   # fnm default. Active LTS (22 reached EOL Sep 2026);
-                                                 # https://nodejs.org/en/about/previous-releases
+NODE_MAJOR_VERSION="${NODE_MAJOR_VERSION:-26}"   # fnm default. Active LTS since Oct 2026 (24 is in
+                                                 # maintenance to Apr 2028); CI's check-pins.sh says when
+                                                 # to move. https://nodejs.org/en/about/previous-releases
 FNM_DIR="${FNM_DIR:-$HOME/.local/share/fnm}"     # fnm binary + every Node version it installs
 NPM_GLOBAL_PREFIX="${NPM_GLOBAL_PREFIX:-$HOME/.local}"   # npm -g target shared by all Node versions;
                                                          # binaries land in $NPM_GLOBAL_PREFIX/bin
@@ -942,6 +943,17 @@ ensure_node() {
     echo "→ Installing ncu (npm-check-updates)"
     npm install -g npm-check-updates
     echo "✓ ncu installed"
+  fi
+
+  # Node stopped bundling corepack in 25. Repos that pin pnpm or yarn through
+  # package.json's packageManager still expect it, so it is a global like ncu.
+  # Not enabled: `corepack enable` is the repo owner's choice, as before.
+  if npm_global_installed corepack; then
+    echo "✓ corepack already installed"
+  else
+    echo "→ Installing corepack (no longer bundled with Node 25+)"
+    npm install -g corepack
+    echo "✓ corepack installed"
   fi
 
   if [[ "$INSTALL_CODEX" == "true" ]]; then

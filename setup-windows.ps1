@@ -32,7 +32,7 @@ $Config = @{
   # host, but are off by default. Turning one off never uninstalls it: the audit
   # lists an existing install as an extra, with the uninstall command.
   InstallNode            = $false  # host Node via fnm (per-project versions; see Ensure-Node)
-  NodeMajorVersion       = 24      # fnm default — keep in step with NODE_MAJOR_VERSION in setup-ubuntu.sh
+  NodeMajorVersion       = 26      # fnm default — keep in step with NODE_MAJOR_VERSION in setup-ubuntu.sh
   NpmGlobalPrefix        = $null   # npm -g target shared by every Node version; $null = %APPDATA%\npm
   MigrateLegacyNode      = "ask"   # ask | yes | no — move off the Node MSI / nvm-windows (see Ensure-Node)
   InstallAzureFunctionsCoreTools = $false  # `func` CLI via winget (self-updates on `winget upgrade`)
@@ -1750,6 +1750,20 @@ if (Get-Command fnm -ErrorAction SilentlyContinue) {
       Write-Host "✓ ncu installed" -ForegroundColor Green
     } else {
       $script:FailedInstalls += "npm-check-updates (npm exit $LASTEXITCODE)"
+    }
+  }
+
+  # Node stopped bundling corepack in 25; repos that pin pnpm/yarn through
+  # packageManager still expect it. Installed, not enabled — as setup-ubuntu.sh.
+  if (Test-Path (Join-Path $NpmGlobalPrefix "node_modules\corepack")) {
+    Write-Host "✓ corepack already installed" -ForegroundColor Green
+  } else {
+    Write-Host "→ Installing corepack (no longer bundled with Node 25+)" -ForegroundColor Cyan
+    npm install -g corepack
+    if ($LASTEXITCODE -eq 0) {
+      Write-Host "✓ corepack installed" -ForegroundColor Green
+    } else {
+      $script:FailedInstalls += "corepack (npm exit $LASTEXITCODE)"
     }
   }
 }
