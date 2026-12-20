@@ -16,9 +16,10 @@ nothing new, only upgrade what's there. Safe to rerun anytime.
 ```
 
 ```bash
-# Ubuntu (WSL or native): apt upgrade + fnm and the latest Node patch, starship, zoxide,
-# git-delta, lazygit, stern, glow, yq, sops, yazi, k9s, kubectx, OpenCode, T3 Code, the .NET SDKs (newest feature band per major),
-# npm globals, pipx tools. Use --skip-<tool> to opt out.
+# Ubuntu (WSL or native): apt upgrade, then the CLI tools and Node from mise in one
+# `mise upgrade` (kubectl, gh, k9s, starship, …; Node to its newest patch),
+# OpenCode, T3 Code, the .NET SDKs (newest feature band per major), npm globals,
+# pipx tools. Use --skip-<step> to opt out (--skip-mise-tools for the mise ones).
 bash update-ubuntu.sh
 ```
 
@@ -58,8 +59,9 @@ so they can't fall out of sync with what setup actually does.
 ```
 
 ```bash
-# Ubuntu (WSL or native): expected CLIs, managed rc blocks, starship.toml, /etc/wsl.conf (WSL),
-# Git, default shell, version pins, plus extra snap/pipx/npm/dotnet apps
+# Ubuntu (WSL or native): expected CLIs, the mise tool list (and any older copy shadowing
+# one), managed rc blocks, starship.toml, /etc/wsl.conf (WSL), Git, default shell,
+# version pins, plus extra snap/pipx/npm/dotnet apps
 bash audit-ubuntu.sh              # add --apt-extras / --local-bin for noisier checks
 ```
 
@@ -130,23 +132,27 @@ hibernation. Why the scripts are built this way: [ADR 0015](adr/0015-cleanup-scr
 
 ## Version pins
 
-`setup-ubuntu.sh` pins the .NET SDK, kubectl and Node major versions. A rerun
-never swaps what an existing machine runs out from under you; the audit reports
-the gap, and reconciling it is an explicit step
+`setup-ubuntu.sh` pins the .NET SDK, kubectl and Node major versions. The audit
+reports any gap. For Node, a rerun never moves the default out from under you:
+reconciling it is an explicit step
 ([ADR 0011](adr/0011-reconcile-version-pins-explicitly.md)):
 
 ```bash
-bash update-ubuntu.sh --pins      # asks before each; --pins-yes to accept all
+bash update-ubuntu.sh --pins      # asks first; --pins-yes to accept
 ```
 
 - **.NET** needs no flag: SDKs install side by side, so a plain
   `bash setup-ubuntu.sh` adds the pinned SDK and leaves the old one in place.
-- **Node** comes from [fnm](https://github.com/Schniz/fnm), and the pin is only
-  its *default* — a project's `.nvmrc` / `.node-version` wins inside that
-  directory. A setup rerun installs the pinned major alongside; `--pins` makes it
-  the default. npm globals live in `~/.local` (`%APPDATA%\npm` on Windows),
-  shared by every Node version, so they survive both.
-- **kubectl** replaces the installed minor, so only `--pins` moves it.
+- **Node** comes from mise (fnm on a Windows host), and the pin is only its
+  *default*, kept in `~/.config/mise/conf.d/node.toml`. A project's `.nvmrc` /
+  `.node-version` wins inside that directory. A setup rerun leaves the default
+  where it is and warns; `--pins` installs the pinned major and makes it the
+  default. npm globals live in `~/.local` (`%APPDATA%\npm` on Windows), shared by
+  every Node version, so they survive both.
+- **kubectl** comes from mise, with the pin as a version prefix: `update-ubuntu.sh`
+  keeps it on that minor's newest patch, and a new pin installs beside the old minor
+  on the next `bash setup-ubuntu.sh` ([ADR 0025](adr/0025-kubectl-follows-its-pin-through-mise.md)).
+  A client folder's own `mise.toml` can pin the kubectl its cluster needs.
 
 ## Silencing what is neither
 

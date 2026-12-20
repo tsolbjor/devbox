@@ -99,6 +99,9 @@ function Ensure-Git {
   }
   Write-Host "$GO Installing Git" -ForegroundColor Cyan
   winget install --id Git.Git -e --silent --accept-package-agreements --accept-source-agreements
+  if ($LASTEXITCODE -ne 0) {
+    throw ("winget could not install Git (exit 0x{0:X8}). Run 'winget install --id Git.Git -e' to see why, then rerun this script." -f $LASTEXITCODE)
+  }
   Update-SessionPath
   if (-not (Test-Command "git")) {
     throw "Git was installed but is still not on PATH. Open a new terminal and rerun this script."
@@ -242,6 +245,9 @@ function Ensure-Repo {
 
   Write-Host "$GO Cloning $($Spec.Url) -> $target" -ForegroundColor Cyan
   git clone $Spec.Url $target
+  if ($LASTEXITCODE -ne 0) {
+    throw "git clone of $($Spec.Url) failed (exit $LASTEXITCODE). Check the network or proxy, then rerun this script."
+  }
   return $target
 }
 

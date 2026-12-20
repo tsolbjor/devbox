@@ -13,6 +13,10 @@
 # 2. setup-ubuntu.sh again — every step must report ✓; any → line means a check
 #    that never recognises its own work, which is exactly how rerun bugs look
 # 3. audit-ubuntu.sh — must report no drift against the setup it just watched
+# 4. update-ubuntu.sh — must finish without a failed step. Its URL builders are
+#    separate code from setup's and break when upstream renames an asset, which
+#    only a run finds (stack review A4)
+# 5. audit-ubuntu.sh again — the refresh must not leave drift behind
 #
 # Same script in CI and locally, so a red build reproduces with one command.
 set -euo pipefail
@@ -70,6 +74,15 @@ echo "::group::Audit"
 as_user "bash audit-ubuntu.sh" 2>&1 | tee "$LOGS/audit.log"
 echo "::endgroup::"
 
+echo "::group::Update — refresh the machine setup just built"
+update_rc=0
+as_user "bash update-ubuntu.sh" 2>&1 | tee "$LOGS/update.log" || update_rc=$?
+echo "::endgroup::"
+
+echo "::group::Audit after update"
+as_user "bash audit-ubuntu.sh" 2>&1 | tee "$LOGS/audit-after-update.log"
+echo "::endgroup::"
+
 status=0
 # Line-leading only: the closing "Next steps" text says "GitHub → https://…".
 if grep -nE '^[[:space:]]*→' "$LOGS/run2.log" > "$LOGS/run2-actions.txt"; then
@@ -82,5 +95,15 @@ if ! grep -q '^No drift detected' "$LOGS/audit.log"; then
   grep -A3 '^⚠' "$LOGS/audit.log" || true
   status=1
 fi
-[[ $status -eq 0 ]] && echo "✓ rerun changed nothing and the audit is clean"
+if (( update_rc != 0 )); then
+  echo "::error::update-ubuntu.sh failed (exit $update_rc):"
+  grep -E "^⚠|^  - " "$LOGS/update.log" || true
+  status=1
+fi
+if ! grep -q '^No drift detected' "$LOGS/audit-after-update.log"; then
+  echo "::error::audit-ubuntu.sh reports drift after update-ubuntu.sh:"
+  grep -A3 '^⚠' "$LOGS/audit-after-update.log" || true
+  status=1
+fi
+[[ $status -eq 0 ]] && echo "✓ rerun changed nothing, update succeeded, and the audit is clean"
 exit $status

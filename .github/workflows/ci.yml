@@ -5,6 +5,10 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+  # Weekly, because almost everything resolves `latest`: breakage comes from
+  # upstream releases, not from commits, and push-only CI never sees it.
+  schedule:
+    - cron: "23 5 * * 1"
 
 permissions:
   contents: read
@@ -28,6 +32,15 @@ jobs:
           $r | Format-Table RuleName, ScriptName, Line, Message -AutoSize -Wrap | Out-String -Width 200
           if ($r) { exit 1 }
 
+  # Each pin against endoflife.date: fails once a pinned release is out of
+  # support, warns 90 days ahead (ADR 0011: nothing else warns).
+  pins:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Version pins still supported
+        run: bash .github/ci/check-pins.sh
+
   # Windows PowerShell 5.1 is what a fresh machine runs the scripts in, and it
   # decodes source files differently from pwsh 7 — see the test's header.
   windows-powershell-5:
@@ -38,7 +51,8 @@ jobs:
         shell: powershell
         run: .\.github\ci\Test-WindowsPowerShellLoad.ps1
 
-  # setup-ubuntu.sh twice on a blank Ubuntu, then the audit. A clean container
+  # setup-ubuntu.sh twice on a blank Ubuntu, then the audit, then
+  # update-ubuntu.sh and the audit again. A clean container
   # rather than the runner itself: the runner image ships kubectl, helm, node,
   # dotnet, … preinstalled, and every ensure_* would short-circuit past the code
   # under test. Reproduce locally with the docker command in the harness header.
@@ -46,14 +60,14 @@ jobs:
   # container (which would otherwise detect as native).
   ubuntu-idempotency:
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
         devbox_env: [native, wsl]
     steps:
       - uses: actions/checkout@v5
-      - name: setup twice, then audit
+      - name: setup twice, audit, update, audit
         env:
           GITHUB_TOKEN: ${{ github.token }}   # release lookups: the anonymous API limit is per IP
           DEVBOX_ENV: ${{ matrix.devbox_env }}

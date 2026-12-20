@@ -17,4 +17,4 @@ Plans are not deleted when done; they record what was considered and why.
 
 | Plan | Status | Opened |
 |---|---|---|
-| [2026-11-08 stack review](2026-11-08-stack-review.md) | Open | 2026-11-08 |
+| [2026-11-08 stack review](2026-11-08-stack-review.md) | Open (revised 2026-12-20) | 2026-11-08 |

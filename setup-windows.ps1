@@ -27,12 +27,16 @@ $Config = @{
     UseDelta        = $true    # core.pager + interactive.diffFilter, matching ensure_delta on Ubuntu
   }
   Install7Zip            = $true
-  InstallNode            = $true   # host Node via fnm (per-project versions; see Ensure-Node)
-  NodeMajorVersion       = 24      # fnm default — keep in step with NODE_MAJOR_VERSION in setup-ubuntu.sh
+  # Language toolchains live in WSL; the host is the terminal, GUI apps and the
+  # Azure CLIs (ADR 0021). These stay available for someone who builds on the
+  # host, but are off by default. Turning one off never uninstalls it: the audit
+  # lists an existing install as an extra, with the uninstall command.
+  InstallNode            = $false  # host Node via fnm (per-project versions; see Ensure-Node)
+  NodeMajorVersion       = 26      # fnm default — keep in step with NODE_MAJOR_VERSION in setup-ubuntu.sh
   NpmGlobalPrefix        = $null   # npm -g target shared by every Node version; $null = %APPDATA%\npm
   MigrateLegacyNode      = "ask"   # ask | yes | no — move off the Node MSI / nvm-windows (see Ensure-Node)
-  InstallAzureFunctionsCoreTools = $true   # `func` CLI via winget (self-updates on `winget upgrade`)
-  InstallAspire          = $true   # `aspire` CLI via winget (Microsoft.Aspire). Self-contained binary —
+  InstallAzureFunctionsCoreTools = $false  # `func` CLI via winget (self-updates on `winget upgrade`)
+  InstallAspire          = $false  # `aspire` CLI via winget (Microsoft.Aspire). Self-contained binary —
                                    # a .NET SDK is only needed to build/run an AppHost, not to install it.
 
   # Agentic CLIs. All are native builds (Codex's winget package is the Rust
@@ -204,7 +208,7 @@ $Config = @{
 
   # Windows system settings
   EnableLongPaths        = $true   # removes 260-char path limit
-  EnableOpenSSHAgent     = $true   # allows SSH key forwarding across the WSL boundary
+  EnableOpenSSHAgent     = $true   # Windows' OpenSSH agent, for Windows-side git. It does not reach into WSL, which runs its own (ADR 0022)
   ExcludeWslFromDefender = $true   # excludes WSL vhdx from real-time scanning
   SudoMode               = "forceNewWindow"  # enable Windows sudo (24H2+) if off: forceNewWindow | disableInput |
                                              # normal (inline). An already-enabled mode is kept. $null = leave alone
@@ -363,9 +367,9 @@ $script:FailedInstalls = @()
 # no early exit (the WSL reboot pass) can hide a failure.
 function Complete-FailedInstallsReport {
   if ($script:FailedInstalls.Count -eq 0) { return 0 }
-  Write-Host "`n$($script:FailedInstalls.Count) winget install(s) failed:" -ForegroundColor Yellow
+  Write-Host "`n$($script:FailedInstalls.Count) install(s) failed:" -ForegroundColor Yellow
   $script:FailedInstalls | ForEach-Object { Write-Host "  ⚠ $_" -ForegroundColor Yellow }
-  Write-Host "Rerun setup to retry; 'winget install --id <id> -e' shows the full error." -ForegroundColor Yellow
+  Write-Host "Rerun setup to retry; for a winget id, 'winget install --id <id> -e' shows the full error." -ForegroundColor Yellow
   return 1
 }
 # 0x8A15007D: "not permitted from an administrator context on packages installed
@@ -614,6 +618,9 @@ function Ensure-WSL {
   } else {
     Write-Host "→ Setting WSL default version to $DefaultVersion" -ForegroundColor Cyan
     wsl --set-default-version $DefaultVersion | Out-Null
+    if ($LASTEXITCODE -ne 0) {
+      Write-Warning "wsl --set-default-version $DefaultVersion failed (exit $LASTEXITCODE) — rerun after the reboot"
+    }
   }
 
   # Ensure distro is installed
@@ -622,8 +629,14 @@ function Ensure-WSL {
     Write-Host "✓ Distro installed: $DistroName" -ForegroundColor Green
   } else {
     Write-Host "→ Installing distro: $DistroName" -ForegroundColor Cyan
-    # Note: wsl --install may still require a reboot depending on state.
-    wsl --install -d $DistroName | Out-Null
+    # --no-launch: without it the distro starts at once and asks for a UNIX user
+    # name, a prompt the Out-Null below hides, so a first run looked hung. The
+    # user is created on first launch instead (see the pass notes below).
+    # wsl --install may still require a reboot depending on state.
+    wsl --install -d $DistroName --no-launch | Out-Null
+    if ($LASTEXITCODE -ne 0) {
+      $script:FailedInstalls += "WSL distro $DistroName (wsl --install exit $LASTEXITCODE)"
+    }
     $restartNeeded = $true
   }
 
@@ -759,32 +772,34 @@ function Ensure-StarshipPowerShell {
     }
   }
 
-  $docs = [Environment]::GetFolderPath("MyDocuments")
-  $targets = @(
-    @{ Profile = Join-Path $docs "WindowsPowerShell\Microsoft.PowerShell_profile.ps1"; Exe = "powershell" }
-    @{ Profile = Join-Path $docs "PowerShell\Microsoft.PowerShell_profile.ps1";        Exe = "pwsh" }
-  )
+  # A guarded managed block: the bare init line that earlier runs appended broke
+  # every new shell once starship was missing (stack review B13). That line is
+  # swapped for the block where it stands, because the mise block has to stay
+  # below it: mise wraps the prompt function Starship defines.
+  $snippet = @'
+# --- devbox: starship ---
+if (Get-Command starship -ErrorAction SilentlyContinue) {
+  Invoke-Expression (&starship init powershell)
+}
+# --- end devbox block ---
+'@
+  $legacyLine = [regex]'(?m)^[ \t]*Invoke-Expression \(&starship init powershell\)[ \t]*\r?$'
 
-  foreach ($t in $targets) {
-    if (-not (Test-Command $t.Exe)) { continue }
-
-    $dir = Split-Path $t.Profile
-    if (-not (Test-Path $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
-
+  foreach ($t in Get-PowerShellProfileTargets) {
     $content = if (Test-Path $t.Profile) { Get-Content $t.Profile -Raw } else { "" }
-    if ($content -match "starship init") {
-      Write-Host "✓ starship already in: $($t.Profile)" -ForegroundColor Green
+    $managed = $content -match '(?m)^# --- devbox: starship'
+    if (-not $managed -and $legacyLine.IsMatch($content)) {
+      Write-Host "→ Replacing the unguarded Starship line with a managed block in: $($t.Profile)" -ForegroundColor Cyan
+      $updated = $legacyLine.Replace($content, { param($m) $snippet.Trim() }, 1)
+      Set-Content -Path $t.Profile -Value $updated.TrimEnd() -Encoding UTF8
+      Write-Host "✓ starship configured in: $($t.Profile)" -ForegroundColor Green
       continue
     }
-
-    $initLine = 'Invoke-Expression (&starship init powershell)'
-    Write-Host "→ Adding starship to: $($t.Profile)" -ForegroundColor Cyan
-    if ($content) {
-      Add-Content -Path $t.Profile -Value "`n$initLine" -Encoding UTF8
-    } else {
-      Set-Content -Path $t.Profile -Value $initLine -Encoding UTF8
+    if (-not $managed -and $content -match 'starship(\.exe)?[''"]?\s+init') {
+      Write-Host "✓ starship initialised by your own line in: $($t.Profile)" -ForegroundColor Green
+      continue
     }
-    Write-Host "✓ starship configured in: $($t.Profile)" -ForegroundColor Green
+    Set-ManagedProfileBlock -Path $t.Profile -Marker "starship" -Snippet $snippet -Label "starship"
   }
 }
 
@@ -1680,11 +1695,26 @@ if (Get-Command fnm -ErrorAction SilentlyContinue) {
     }
     Write-Host "→ nvm-windows still installed ($env:NVM_HOME)$(if ($nvmGlobals) { "; its globals: $($nvmGlobals -join ' ')" })" -ForegroundColor Cyan
     if (& $confirm "Reinstall its globals under fnm and uninstall nvm-windows?") {
+      # Uninstall only once every global made it across: nvm-windows takes its
+      # node_modules with it, so a failed reinstall would lose the package.
+      $notMoved = @()
       foreach ($g in $nvmGlobals) {
-        if (-not (Test-Path (Join-Path $NpmGlobalPrefix "node_modules\$g"))) { npm install -g $g }
+        if (-not (Test-Path (Join-Path $NpmGlobalPrefix "node_modules\$g"))) {
+          npm install -g $g
+          if ($LASTEXITCODE -ne 0) { $notMoved += $g }
+        }
       }
-      winget uninstall --id CoreyButler.NVMforWindows -e --silent --disable-interactivity
-      Write-Host "✓ nvm-windows removed — open a new terminal to drop it from PATH" -ForegroundColor Green
+      if ($notMoved) {
+        Write-Warning "Could not reinstall under fnm: $($notMoved -join ' '). nvm-windows is kept; fix that and rerun setup."
+        $script:FailedInstalls += "nvm-windows globals ($($notMoved -join ' '))"
+      } else {
+        winget uninstall --id CoreyButler.NVMforWindows -e --silent --disable-interactivity
+        if ($LASTEXITCODE -eq 0) {
+          Write-Host "✓ nvm-windows removed — open a new terminal to drop it from PATH" -ForegroundColor Green
+        } else {
+          Write-Warning "winget could not uninstall nvm-windows (exit $LASTEXITCODE) — remove it from Settings → Apps"
+        }
+      }
     }
   }
 
@@ -1696,8 +1726,16 @@ if (Get-Command fnm -ErrorAction SilentlyContinue) {
     if (-not $msiIds) {
       Write-Warning "winget does not track it — remove it from Settings → Apps → Installed apps"
     } elseif (& $confirm "Uninstall it ($($msiIds -join ', '))? Globals in $NpmGlobalPrefix stay.") {
-      foreach ($id in $msiIds) { winget uninstall --id $id -e --silent --disable-interactivity }
-      Write-Host "✓ Node.js MSI removed" -ForegroundColor Green
+      $left = @()
+      foreach ($id in $msiIds) {
+        winget uninstall --id $id -e --silent --disable-interactivity
+        if ($LASTEXITCODE -ne 0) { $left += $id }
+      }
+      if ($left) {
+        Write-Warning "winget could not uninstall $($left -join ', ') — remove it from Settings → Apps"
+      } else {
+        Write-Host "✓ Node.js MSI removed" -ForegroundColor Green
+      }
     }
   }
 
@@ -1708,7 +1746,25 @@ if (Get-Command fnm -ErrorAction SilentlyContinue) {
   } else {
     Write-Host "→ Installing ncu (npm-check-updates)" -ForegroundColor Cyan
     npm install -g npm-check-updates
-    Write-Host "✓ ncu installed" -ForegroundColor Green
+    if ($LASTEXITCODE -eq 0) {
+      Write-Host "✓ ncu installed" -ForegroundColor Green
+    } else {
+      $script:FailedInstalls += "npm-check-updates (npm exit $LASTEXITCODE)"
+    }
+  }
+
+  # Node stopped bundling corepack in 25; repos that pin pnpm/yarn through
+  # packageManager still expect it. Installed, not enabled — as setup-ubuntu.sh.
+  if (Test-Path (Join-Path $NpmGlobalPrefix "node_modules\corepack")) {
+    Write-Host "✓ corepack already installed" -ForegroundColor Green
+  } else {
+    Write-Host "→ Installing corepack (no longer bundled with Node 25+)" -ForegroundColor Cyan
+    npm install -g corepack
+    if ($LASTEXITCODE -eq 0) {
+      Write-Host "✓ corepack installed" -ForegroundColor Green
+    } else {
+      $script:FailedInstalls += "corepack (npm exit $LASTEXITCODE)"
+    }
   }
 }
 

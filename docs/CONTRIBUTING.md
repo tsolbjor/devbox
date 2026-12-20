@@ -21,6 +21,8 @@ Before building the container, set your identity in `.devcontainer/devcontainer.
 
 **Fail loudly, skip gracefully.** Hard prerequisites (missing winget, unset `GIT_NAME`) should throw/exit immediately with a clear message. Optional steps that can't run yet (Rancher Desktop not launched, git not in PATH) should warn and continue.
 
+**A new tool clears the bar first.** Someone uses it weekly. It updates itself, or apt, winget or mise covers its updates. It needs no special audit code. It is off by default if only some people use it. See [ADR 0024](adr/0024-bar-for-adding-a-tool.md).
+
 ## Conventions
 
 ### Bash (`setup-ubuntu.sh`)
@@ -65,7 +67,7 @@ function Ensure-Thing {
 
 ## Testing
 
-CI runs on every push and pull request: shellcheck and PSScriptAnalyzer, a check that every `.ps1` loads under Windows PowerShell 5.1, and `setup-ubuntu.sh` twice in a blank `ubuntu:24.04` container — the second run must produce only `✓` lines — followed by `audit-ubuntu.sh`, which must find no drift. Run the Ubuntu job locally with:
+CI runs on every push and pull request, and weekly on a schedule, because upstream releases break things without any commit here: shellcheck and PSScriptAnalyzer, a check that every `.ps1` loads under Windows PowerShell 5.1, a check of the version pins against endoflife.date (`.github/ci/check-pins.sh`), and `setup-ubuntu.sh` twice in a blank `ubuntu:24.04` container — the second run must produce only `✓` lines — followed by `audit-ubuntu.sh`, which must find no drift, then `update-ubuntu.sh`, which must finish without a failed step, and the audit again. Run the Ubuntu job locally with:
 
 ```bash
 docker run --rm -v "$PWD:/src:ro" ubuntu:24.04 bash /src/.github/ci/ubuntu-idempotency.sh

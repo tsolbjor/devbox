@@ -48,23 +48,45 @@ bash setup-ubuntu.sh
 
 After the script finishes it prints your SSH public key and next steps.
 
+### Signing commits
+
+Commits and tags are SSH-signed with `~/.ssh/id_ed25519`
+([ADR 0022](adr/0022-ssh-key-for-signing-only-through-an-agent.md)):
+
+- **GitHub:** add the public key under Settings → SSH and GPG keys → *New SSH key*,
+  with key type **Signing Key**. That gives the Verified badge. An authentication key
+  is not needed, because git logs in over HTTPS.
+- **Once per WSL start:** the key has to be in the agent. The first signed commit
+  in a terminal asks for the passphrase and loads it; `ssh-add` does the same up
+  front. Tools that commit without a terminal (T3 Code's agents, scripts) cannot
+  ask, so until then their commits fail with *devbox: your signing key is not
+  loaded in the agent — run ssh-add*. They find the agent on their own through
+  git's signing wrapper, `~/.config/devbox/ssh-sign`, even though they never read
+  your shell config. A move to Windows' ssh-agent, which keeps the key across
+  restarts, is planned.
+- **Dev containers:** VS Code forwards the agent into the container. `user.signingkey`
+  holds the key itself (`key::ssh-ed25519 …`), not a path, so signing works there as
+  well.
+- **Turning it off:** set `GIT_SIGN_COMMITS=false`.
+
 ## What gets installed and configured
 
 | Category | What gets set up |
 |---|---|
 | Shell | zsh (set as default), Starship, fzf, zoxide, zsh-autosuggestions + zsh-syntax-highlighting — all configured in a generated `~/.config/devbox/<shell>rc`; your `~/.zshrc`/`~/.bashrc` only gets one loader block, and stays yours |
 | Shell UX | 200 000-line history for bash and zsh (flushed per command), inline suggestions in a readable colour, PSReadLine-style accept keys (`→`, `Ctrl+→`, `Tab`), `Ctrl+R` history picker |
-| Dev tools | git, build-essential, ripgrep, fd, bat, eza, jq, yq, sops, wget, zip, git-delta, lazygit, glow, yazi, micro, GitHub CLI, 1Password CLI (`op`, see below), Node.js via fnm |
+| Dev tools | git, build-essential, ripgrep, fd, bat, eza, jq, yq, sops, wget, zip, git-delta, lazygit, glow, yazi, micro, GitHub CLI, 1Password CLI (`op`, see below), Node.js via mise (a repo's `.nvmrc` / `.node-version` picks its version) |
 | Desktop apps | 1Password (native Ubuntu only — on WSL the Windows app is the one to use; `INSTALL_1PASSWORD_APP=true` forces it) |
 | Agentic CLIs | Claude Code (native install, self-updating), Codex (npm global), OpenCode (`opencode`, its own installer into `~/.opencode/bin` with a `~/.local/bin` shim; `update-ubuntu.sh` reinstalls when a newer release is out), T3 Code (`t3`, native Ubuntu only — its own installer; `update-ubuntu.sh` runs `t3 update`. On WSL the Windows desktop app runs its own server in the distro, see [below](#t3-code-on-wsl)) |
 | Languages | .NET SDK (10 LTS, newest feature band, in `~/.dotnet` — Ubuntu's apt feed stops at 1xx), Aspire CLI, `dotnet outdated` (NuGet's `ncu`), Python (venv/pip/pipx/uv) |
 | Azure | Azure Developer CLI (`azd`) — provisions and deploys an Aspire AppHost |
 | Kubernetes | kubectl, helm, k9s, kubectx, kubens, stern, kubelogin (Entra auth for AKS); a kubeconfig per folder via mise (below) |
+| Where tools come from | apt for the base, mise for the single-binary CLIs (kubectl at the pinned minor, helm, OpenTofu, gh, eza, kubelogin, kubectx/kubens, k9s, stern, starship, zoxide, delta, lazygit, glow, yq, sops, yazi, atuin — listed in the generated `~/.config/mise/conf.d/devbox.toml`, downloads verified against the aqua registry's checksums and attestations). Your own global mise tools go in `~/.config/mise/config.toml` |
 | Per-folder env | mise (`mise.toml` `[env]`, the devbox convention, same as pwsh); direnv for repos that ship their own `.envrc` |
 | Azure | Azure CLI (Microsoft's apt repo, extensions in one shared `AZURE_EXTENSION_DIR`), `azd` signing in through az; an az login per folder via mise (below) |
 | Containers | verifies docker answers — on WSL, that Rancher Desktop's docker is wired in |
 | Git | user config (on WSL auto-detected from Windows), defaults, SSH commit signing, on WSL HTTPS auth via the Windows Git Credential Manager |
-| SSH | ed25519 key pair |
+| SSH | an ed25519 key that **signs** commits — git logs in over HTTPS, not SSH. It gets a passphrase, so setup creates it only in a terminal; an older key without one is offered `ssh-keygen -p`. Git signs through an agent: `devbox-ssh-agent.service` (a systemd user unit), or the session's own agent when it has one. See [Signing commits](#signing-commits) |
 | System | on WSL: /etc/wsl.conf (automount metadata, systemd — merged key by key, other settings kept) |
 
 Keyboard shortcuts and how-tos for the shell tools are in the

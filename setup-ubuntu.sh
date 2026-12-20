@@ -49,18 +49,21 @@ APT_PACKAGES=(
 # Optional installs
 INSTALL_GITHUB_CLI="${INSTALL_GITHUB_CLI:-true}"
 INSTALL_KUBECTL="${INSTALL_KUBECTL:-true}"
-KUBECTL_VERSION="${KUBECTL_VERSION:-v1.37}"   # Kubernetes minor version for apt repo. Keep within one
+KUBECTL_VERSION="${KUBECTL_VERSION:-v1.37}"   # kubectl minor, a mise version prefix (newest 1.37.x). Keep within one
                                               # minor of the clusters you talk to (kubectl skew policy);
                                               # upstream supports only the newest three. https://kubernetes.io/releases/
 INSTALL_HELM="${INSTALL_HELM:-true}"
 INSTALL_K9S="${INSTALL_K9S:-true}"
 INSTALL_KUBECTX="${INSTALL_KUBECTX:-true}"
 INSTALL_KUBELOGIN="${INSTALL_KUBELOGIN:-true}"    # Entra ID credential plugin — required by kubectl against AKS
-INSTALL_OPENTOFU="${INSTALL_OPENTOFU:-true}"      # `tofu` — Terraform-compatible IaC, from OpenTofu's apt repo
+INSTALL_OPENTOFU="${INSTALL_OPENTOFU:-true}"      # `tofu` — Terraform-compatible IaC
 INSTALL_AZURE_CLI="${INSTALL_AZURE_CLI:-true}"    # `az`, from Microsoft's apt repo. Extensions go to one shared
                                                   # AZURE_EXTENSION_DIR, so a per-folder AZURE_CONFIG_DIR keeps them
 INSTALL_MISE="${INSTALL_MISE:-true}"              # per-folder environment: a trusted mise.toml's [env] — e.g. a
-                                                  # client's KUBECONFIG and AZURE_CONFIG_DIR, see docs/ubuntu.md
+                                                  # client's KUBECONFIG and AZURE_CONFIG_DIR, see docs/ubuntu.md.
+                                                  # Also installs the CLI tools below (k9s, stern, starship,
+                                                  # zoxide, delta, …): without mise they are skipped (ADR 0020)
+MISE_MIN_VERSION="${MISE_MIN_VERSION:-2026.11.1}"  # older mise cannot read lockfile revision 4
 INSTALL_1PASSWORD_CLI="${INSTALL_1PASSWORD_CLI:-true}"  # `op`, from 1Password's apt repo. On WSL it cannot reach the
                                                   # Windows desktop app; use op.exe for that (docs/ubuntu.md)
 INSTALL_1PASSWORD_APP="${INSTALL_1PASSWORD_APP:-auto}"  # 1Password desktop app, same repo — auto: on native only;
@@ -115,10 +118,11 @@ SHELL_HISTORY_SIZE="${SHELL_HISTORY_SIZE:-200000}"          # HISTSIZE/SAVEHIST 
 # at all. Same problem, same fix as PSReadLine's InlinePrediction colour on Windows.
 ZSH_AUTOSUGGEST_COLOR="${ZSH_AUTOSUGGEST_COLOR:-fg=#7f849c}"
 
-INSTALL_NODE="${INSTALL_NODE:-true}"             # Node via fnm (per-project versions; see ensure_node)
-NODE_MAJOR_VERSION="${NODE_MAJOR_VERSION:-24}"   # fnm default. Active LTS (22 reached EOL Sep 2026);
-                                                 # https://nodejs.org/en/about/previous-releases
-FNM_DIR="${FNM_DIR:-$HOME/.local/share/fnm}"     # fnm binary + every Node version it installs
+INSTALL_NODE="${INSTALL_NODE:-true}"             # Node via mise (per-project versions; see ensure_node)
+NODE_MAJOR_VERSION="${NODE_MAJOR_VERSION:-26}"   # default Node major. Active LTS since Oct 2026 (24 is in
+                                                 # maintenance to Apr 2028); CI's check-pins.sh says when
+                                                 # to move. https://nodejs.org/en/about/previous-releases
+FNM_DIR="${FNM_DIR:-$HOME/.local/share/fnm}"     # where earlier setups put fnm; removed once mise provides Node
 NPM_GLOBAL_PREFIX="${NPM_GLOBAL_PREFIX:-$HOME/.local}"   # npm -g target shared by all Node versions;
                                                          # binaries land in $NPM_GLOBAL_PREFIX/bin
 MIGRATE_LEGACY_NODE="${MIGRATE_LEGACY_NODE:-ask}"      # ask | yes | no — move off apt nodejs / NodeSource / nvm
@@ -149,7 +153,12 @@ CONFIGURE_WSL_CONF="${CONFIGURE_WSL_CONF:-auto}"   # merge /etc/wsl.conf — aut
 WSL_ENABLE_SYSTEMD="${WSL_ENABLE_SYSTEMD:-true}"   # requires Windows 11 22H2+ / WSL 2.0
 SET_ZSH_DEFAULT="${SET_ZSH_DEFAULT:-true}"
 SET_GIT_DEFAULTS="${SET_GIT_DEFAULTS:-true}"
-ENSURE_SSH_KEY="${ENSURE_SSH_KEY:-true}"
+ENSURE_SSH_KEY="${ENSURE_SSH_KEY:-true}"           # the key that signs commits (ADR 0022) — created with a
+                                                  # passphrase, so only in a terminal; git logs in over HTTPS
+ADD_SSH_KEY_PASSPHRASE="${ADD_SSH_KEY_PASSPHRASE:-ask}"   # ask | yes | no — offer `ssh-keygen -p` for an existing
+                                                          # key that has no passphrase (never changed silently)
+ENSURE_SSH_AGENT="${ENSURE_SSH_AGENT:-true}"       # a systemd user ssh-agent (devbox-ssh-agent.service) that the
+                                                  # rc points SSH_AUTH_SOCK at, unless the session has an agent
 INSTALL_DOTNET="${INSTALL_DOTNET:-true}"
 DOTNET_SDK_VERSION="${DOTNET_SDK_VERSION:-10.0}"  # current LTS, supported to Nov 2028. 8.0 is the previous
                                                   # LTS and leaves support Nov 2026; https://dotnet.microsoft.com/download
@@ -165,7 +174,7 @@ INSTALL_DOTNET_TOOLS="${INSTALL_DOTNET_TOOLS:-true}"  # .NET global tools, liste
                                                       # (the NuGet counterpart to ncu), dotnet-ef, linux-dev-certs
 INSTALL_PYTHON="${INSTALL_PYTHON:-true}"          # python3 venv/pip + pipx + uv
 DOCKER_CHECK="${DOCKER_CHECK:-true}"              # verify docker answers (on WSL: Rancher Desktop's integration)
-GIT_SIGN_COMMITS="${GIT_SIGN_COMMITS:-true}"      # SSH-sign commits/tags with the generated key
+GIT_SIGN_COMMITS="${GIT_SIGN_COMMITS:-true}"      # SSH-sign commits/tags with that key, through the agent
 USE_WINDOWS_GCM="${USE_WINDOWS_GCM:-auto}"        # HTTPS git auth via Git for Windows' Credential Manager
                                                   # (Entra/browser sign-in; Azure DevOps and GitHub) — auto: on WSL only
 
@@ -302,18 +311,6 @@ detect_windows_git_identity() {
   fi
 }
 
-ensure_git_safe_directory() {
-  # Repos on /mnt/c or accessed across the \\wsl$ boundary can trip Git's
-  # "dubious ownership" guard. Mark CODE_DIR trusted (idempotent — no duplicate entry).
-  local dir="$1"
-  if git config --global --get-all safe.directory 2>/dev/null | grep -qxF "$dir"; then
-    echo "✓ git safe.directory already set: $dir"
-  else
-    echo "→ Marking git safe.directory: $dir"
-    git config --global --add safe.directory "$dir"
-  fi
-}
-
 # HTTPS remotes authenticate through the Windows Git Credential Manager that Git
 # for Windows ships (setup-windows.ps1 installs it): browser/Entra sign-in, tokens
 # kept in the Windows credential store, one login shared by both sides. The SSH
@@ -359,109 +356,92 @@ ensure_git_credential_manager() {
   ensure_git_config "credential.https://dev.azure.com.useHttpPath" "true"
 }
 
+# The SSH key signs commits; it does not log in anywhere (git uses HTTPS through
+# GCM — ADR 0022). It gets a passphrase, so it is made only where someone can type
+# one: a run with no terminal (CI, a pipe) makes no key, and signing stays off.
 ensure_ssh_key() {
   if [[ -f "$SSH_KEY_PATH" ]]; then
     echo "✓ SSH key exists: $SSH_KEY_PATH"
+    ensure_ssh_key_passphrase
     return
   fi
-  echo "→ Creating SSH key: $SSH_KEY_PATH"
+  if [[ ! -t 0 ]]; then
+    echo "⚠ No SSH key, and no terminal to ask for its passphrase — none created; commit signing stays off until there is one"
+    return
+  fi
+  echo "→ Creating SSH key: $SSH_KEY_PATH — it signs your commits; choose a passphrase"
   mkdir -p "$(dirname "$SSH_KEY_PATH")"
-  ssh-keygen -t "$SSH_KEY_TYPE" -f "$SSH_KEY_PATH" -N "" -C "$GIT_EMAIL"
-  echo "✓ Created SSH key. Public key:"
-  cat "${SSH_KEY_PATH}.pub"
+  chmod 700 "$(dirname "$SSH_KEY_PATH")"
+  ssh-keygen -t "$SSH_KEY_TYPE" -f "$SSH_KEY_PATH" -C "$GIT_EMAIL"
+  echo "✓ Created SSH key"
+}
+
+# Earlier setups made the key with an empty passphrase, so anyone who can read the
+# file can sign as you. Offered, never done silently.
+ensure_ssh_key_passphrase() {
+  # Loads with an empty passphrase → it has none.
+  ssh-keygen -y -P "" -f "$SSH_KEY_PATH" >/dev/null 2>&1 || return 0
+  echo "⚠ $SSH_KEY_PATH has no passphrase — anyone who can read it can sign commits as you"
+  if [[ ! -t 0 ]]; then
+    echo "  no terminal to type one in — run: ssh-keygen -p -f $SSH_KEY_PATH"
+    return 0
+  fi
+  confirm_migrate "Add a passphrase now (ssh-keygen -p)?" ADD_SSH_KEY_PASSPHRASE || return 0
+  ssh-keygen -p -f "$SSH_KEY_PATH"
+}
+
+# The agent git signs through (ADR 0022). A user unit of devbox's own rather than
+# the ssh-agent.service openssh-client ships, which starts only in an X11 session.
+# The socket sits at a fixed path in $XDG_RUNTIME_DIR, so the generated rc can
+# point SSH_AUTH_SOCK at it whatever started it.
+SSH_AGENT_UNIT="devbox-ssh-agent.service"
+SSH_AGENT_SOCKET_NAME="devbox-ssh-agent.socket"
+
+render_ssh_agent_unit() {
+  cat <<UNIT
+# Generated by devbox (setup-ubuntu.sh) and rewritten on every run: edits here are lost.
+[Unit]
+Description=SSH agent that git signs commits through (devbox)
+
+[Service]
+Type=simple
+ExecStartPre=/bin/rm -f %t/$SSH_AGENT_SOCKET_NAME
+ExecStart=/usr/bin/ssh-agent -D -a %t/$SSH_AGENT_SOCKET_NAME
+
+[Install]
+WantedBy=default.target
+UNIT
+}
+
+ensure_ssh_agent() {
+  if ! systemctl --user show-environment >/dev/null 2>&1; then
+    echo "⚠ No systemd user session here — no ssh-agent service. Signing needs an agent: eval \"\$(ssh-agent)\" && ssh-add"
+    return
+  fi
+  local unit="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/$SSH_AGENT_UNIT" tmp
+  tmp="$(mktemp)"
+  render_ssh_agent_unit > "$tmp"
+  if [[ -f "$unit" ]] && cmp -s "$tmp" "$unit"; then
+    rm -f "$tmp"
+    echo "✓ $unit current"
+  else
+    echo "→ Writing $unit"
+    mkdir -p "$(dirname "$unit")"
+    mv "$tmp" "$unit"
+    systemctl --user daemon-reload
+    systemctl --user try-restart "$SSH_AGENT_UNIT"
+  fi
+  if systemctl --user is-enabled --quiet "$SSH_AGENT_UNIT" && systemctl --user is-active --quiet "$SSH_AGENT_UNIT"; then
+    echo "✓ ssh-agent service running"
+  else
+    echo "→ Starting the ssh-agent user service"
+    systemctl --user enable --now "$SSH_AGENT_UNIT"
+    echo "✓ ssh-agent service running"
+  fi
 }
 
 ensure_command() {
   command -v "$1" >/dev/null 2>&1
-}
-
-# Latest release tag of a GitHub repo, or a non-zero return with a reason.
-# Unauthenticated, the API allows 60 calls/hour per IP — a corporate NAT shares
-# that budget with everyone behind it, and an empty tag would otherwise build a
-# URL like .../download//k9s_... that fails with an unrelated-looking curl/tar
-# error. So authenticate when a token is to hand, and fail clearly when not.
-gh_latest_tag() {
-  local repo="$1" tag token="${GITHUB_TOKEN:-${GH_TOKEN:-}}" auth=()
-  if [[ -z "$token" ]] && ensure_command gh; then
-    token="$(gh auth token 2>/dev/null || true)"
-  fi
-  [[ -n "$token" ]] && auth=(-H "Authorization: Bearer $token")
-  tag="$(curl -fsSL "${auth[@]}" "https://api.github.com/repos/${repo}/releases/latest" 2>/dev/null \
-    | grep '"tag_name"' | cut -d'"' -f4)" || true
-  if [[ -z "$tag" ]]; then
-    echo "⚠ Could not resolve the latest ${repo} release — GitHub API rate limit or no network?" >&2
-    echo "  Authenticate and rerun: export GITHUB_TOKEN=... or run 'gh auth login'" >&2
-    return 1
-  fi
-  printf '%s\n' "$tag"
-}
-
-ensure_kubectl() {
-  if ensure_command kubectl; then
-    echo "✓ kubectl already installed"
-    return
-  fi
-  echo "→ Installing kubectl (${KUBECTL_VERSION})"
-  if [[ ! -f /etc/apt/keyrings/kubernetes-apt-keyring.gpg ]]; then
-    sudo mkdir -p /etc/apt/keyrings
-    curl -fsSL "https://pkgs.k8s.io/core:/stable:/${KUBECTL_VERSION}/deb/Release.key" \
-      | sudo gpg --dearmor -o /etc/apt/keyrings/kubernetes-apt-keyring.gpg
-  fi
-  if [[ ! -f /etc/apt/sources.list.d/kubernetes.list ]]; then
-    echo "deb [signed-by=/etc/apt/keyrings/kubernetes-apt-keyring.gpg] https://pkgs.k8s.io/core:/stable:/${KUBECTL_VERSION}/deb/ /" \
-      | sudo tee /etc/apt/sources.list.d/kubernetes.list > /dev/null
-    sudo apt-get update -y
-  fi
-  sudo apt-get install -y kubectl
-  echo "✓ kubectl installed"
-}
-
-# Helm's apt repo moved from baltocdn.com to Buildkite, with a new signing key.
-# The old host now serves an incomplete TLS chain, so a machine still carrying
-# its source fails *every* `apt-get update`, not just helm's — hence the source
-# is migrated even when helm is already installed.
-ensure_helm() {
-  local list=/etc/apt/sources.list.d/helm-stable-debian.list key=/usr/share/keyrings/helm.gpg
-  local migrate=false
-  if [[ -f "$list" ]] && grep -q 'baltocdn' "$list"; then
-    echo "→ Moving the helm apt source off the retired baltocdn.com to Buildkite"
-    sudo rm -f "$list" "$key"
-    migrate=true
-  fi
-  if ensure_command helm && [[ "$migrate" == "false" ]]; then
-    echo "✓ helm already installed"
-    return
-  fi
-  if [[ ! -f "$key" ]]; then
-    curl -fsSL https://packages.buildkite.com/helm-linux/helm-debian/gpgkey \
-      | gpg --dearmor | sudo tee "$key" > /dev/null
-  fi
-  if [[ ! -f "$list" ]]; then
-    echo "deb [signed-by=$key] https://packages.buildkite.com/helm-linux/helm-debian/any/ any main" \
-      | sudo tee "$list" > /dev/null
-    sudo apt-get update -y
-  fi
-  if ensure_command helm; then
-    echo "✓ helm already installed; apt source migrated"
-    return
-  fi
-  echo "→ Installing helm"
-  sudo apt-get install -y helm
-  echo "✓ helm installed"
-}
-
-ensure_k9s() {
-  if ensure_command k9s; then
-    echo "✓ k9s already installed"
-    return
-  fi
-  echo "→ Installing k9s (latest)"
-  local version arch
-  version=$(gh_latest_tag derailed/k9s)
-  arch=$(dpkg --print-architecture)
-  curl -fsSL "https://github.com/derailed/k9s/releases/download/${version}/k9s_Linux_${arch}.tar.gz" \
-    | sudo tar -xz -C /usr/local/bin k9s
-  echo "✓ k9s ${version} installed"
 }
 
 
@@ -523,83 +503,6 @@ ensure_wsl_conf() {
   echo "  Note: network settings like mirrored mode and localhostForwarding belong in %UserProfile%/.wslconfig on Windows, not /etc/wsl.conf."
 }
 
-ensure_kubectx() {
-  local need_ctx=true need_ns=true
-  ensure_command kubectx && need_ctx=false
-  ensure_command kubens  && need_ns=false
-  if [[ "$need_ctx" == "false" && "$need_ns" == "false" ]]; then
-    echo "✓ kubectx and kubens already installed"
-    return
-  fi
-  echo "→ Installing kubectx and kubens (latest)"
-  local version dpkg_arch arch
-  version=$(gh_latest_tag ahmetb/kubectx)
-  dpkg_arch=$(dpkg --print-architecture)
-  arch=$([ "$dpkg_arch" = "amd64" ] && echo "x86_64" || echo "$dpkg_arch")
-  local base="https://github.com/ahmetb/kubectx/releases/download/${version}"
-  if [[ "$need_ctx" == "true" ]]; then
-    curl -fsSL "${base}/kubectx_${version}_linux_${arch}.tar.gz" \
-      | sudo tar -xz -C /usr/local/bin kubectx
-  fi
-  if [[ "$need_ns" == "true" ]]; then
-    curl -fsSL "${base}/kubens_${version}_linux_${arch}.tar.gz" \
-      | sudo tar -xz -C /usr/local/bin kubens
-  fi
-  echo "✓ kubectx/kubens ${version} installed"
-}
-
-# kubelogin — the Entra ID credential plugin kubectl shells out to. An AKS cluster
-# with Entra integration hands back a kubeconfig whose user block is `exec:
-# kubelogin`, so without this binary every kubectl call against such a cluster
-# fails on the exec step. kubectl alone is not enough, which is why this sits
-# beside ensure_kubectl rather than being optional.
-ensure_kubelogin() {
-  if ensure_command kubelogin; then
-    echo "✓ kubelogin already installed"
-    return
-  fi
-  echo "→ Installing kubelogin (latest)"
-  local version dpkg_arch tmp
-  version=$(gh_latest_tag Azure/kubelogin)   # e.g. v0.2.13
-  dpkg_arch=$(dpkg --print-architecture)     # amd64 / arm64 — matches kubelogin's asset naming
-  tmp=$(mktemp -d)
-  curl -fsSL "https://github.com/Azure/kubelogin/releases/download/${version}/kubelogin-linux-${dpkg_arch}.zip" \
-    -o "$tmp/kubelogin.zip"
-  # The archive nests the binary under bin/linux_<arch>/; -j flattens that away.
-  unzip -qo -j "$tmp/kubelogin.zip" "bin/linux_${dpkg_arch}/kubelogin" -d "$tmp"
-  sudo install -m 0755 "$tmp/kubelogin" /usr/local/bin/kubelogin
-  rm -rf "$tmp"
-  echo "✓ kubelogin ${version} installed"
-}
-
-# From OpenTofu's own apt repo rather than the snap: apt works in the CI container
-# (no snapd there), and update-ubuntu.sh's apt upgrade then keeps it current.
-# Keyed on the apt package, not on `tofu` being on PATH, so an existing snap copy
-# does not stop the install; it is reported for removal instead.
-ensure_opentofu() {
-  if ! is_pkg_installed tofu; then
-    echo "→ Adding OpenTofu apt repo"
-    sudo install -m 0755 -d /etc/apt/keyrings
-    if [[ ! -f /etc/apt/keyrings/opentofu.gpg ]]; then
-      curl -fsSL https://get.opentofu.org/opentofu.gpg | sudo tee /etc/apt/keyrings/opentofu.gpg > /dev/null
-    fi
-    if [[ ! -f /etc/apt/keyrings/opentofu-repo.gpg ]]; then
-      curl -fsSL https://packages.opentofu.org/opentofu/tofu/gpgkey \
-        | sudo gpg --no-tty --batch --dearmor -o /etc/apt/keyrings/opentofu-repo.gpg
-    fi
-    sudo chmod a+r /etc/apt/keyrings/opentofu.gpg /etc/apt/keyrings/opentofu-repo.gpg
-    if [[ ! -f /etc/apt/sources.list.d/opentofu.list ]]; then
-      echo "deb [signed-by=/etc/apt/keyrings/opentofu.gpg,/etc/apt/keyrings/opentofu-repo.gpg] https://packages.opentofu.org/opentofu/tofu/any/ any main" \
-        | sudo tee /etc/apt/sources.list.d/opentofu.list > /dev/null
-      sudo apt-get update -y
-    fi
-  fi
-  ensure_pkg tofu
-  if command -v snap >/dev/null 2>&1 && snap list opentofu >/dev/null 2>&1; then
-    echo "⚠ the opentofu snap is installed too; the apt package now provides tofu — remove it: sudo snap remove opentofu"
-  fi
-}
-
 # True when an apt source under sources.list.d already points at the URL. Matched on
 # the URL rather than a file name: the same repo added under another name (by the
 # vendor's own install script, say) with another keyring path makes apt refuse
@@ -656,6 +559,179 @@ ensure_mise() {
   fi
 }
 
+# The CLI tools devbox installs through mise (ADR 0020): one generated file,
+# MISE_TOOLS_FILE, lists them. It is rendered from the INSTALL_* flags (a pure
+# function, so `--render-mise` reproduces it for the audit) and rewritten on every
+# run, like ~/.config/devbox/<shell>rc. mise reads every conf.d file as global
+# config, so ~/.config/mise/config.toml stays the user's own. `latest` floats, and
+# update-ubuntu.sh moves the tools with `mise upgrade`; kubectl's KUBECTL_VERSION is
+# a prefix, so `mise upgrade` takes it to the newest patch of that minor only, and a
+# new pin installs beside the old minor on the next setup run. A client folder's
+# own mise.toml can pin another kubectl, tofu or helm for its cluster.
+# Backends are aqua: the registry recipe names the checksums, signatures and
+# attestations mise verifies on download, where the hand-written installers this
+# replaces verified nothing. Every tool is named in full rather than by mise's
+# short name, which can mean another project: mise's `kubelogin` is int128's OIDC
+# plugin, not Azure's Entra one that AKS kubeconfigs exec.
+# Each entry: flag | tool | version | binaries it provides (for the audit's shadow
+# check and the cleanup of copies earlier setups wrote).
+MISE_TOOL_SPECS=(
+  "INSTALL_KUBECTL|aqua:kubernetes/kubectl|${KUBECTL_VERSION#v}|kubectl"
+  "INSTALL_HELM|aqua:helm/helm|latest|helm"
+  "INSTALL_OPENTOFU|aqua:opentofu/opentofu|latest|tofu"
+  "INSTALL_GITHUB_CLI|aqua:cli/cli|latest|gh"
+  "INSTALL_KUBELOGIN|aqua:Azure/kubelogin|latest|kubelogin"
+  "INSTALL_KUBECTX|aqua:ahmetb/kubectx|latest|kubectx"
+  "INSTALL_KUBECTX|aqua:ahmetb/kubectx/kubens|latest|kubens"
+  "INSTALL_K9S|aqua:derailed/k9s|latest|k9s"
+  "INSTALL_STERN|aqua:stern/stern|latest|stern"
+  "INSTALL_STARSHIP|aqua:starship/starship|latest|starship"
+  "INSTALL_ZOXIDE|aqua:ajeetdsouza/zoxide|latest|zoxide"
+  "INSTALL_DELTA|aqua:dandavison/delta|latest|delta"
+  "INSTALL_LAZYGIT|aqua:jesseduffield/lazygit|latest|lazygit"
+  "INSTALL_GLOW|aqua:charmbracelet/glow|latest|glow"
+  "INSTALL_YQ|aqua:mikefarah/yq|latest|yq"
+  "INSTALL_SOPS|aqua:getsops/sops|latest|sops"
+  "INSTALL_YAZI|aqua:sxyazi/yazi|latest|yazi ya"
+  "INSTALL_ATUIN|aqua:atuinsh/atuin|latest|atuin"
+  "INSTALL_EZA|aqua:eza-community/eza|latest|eza"
+)
+MISE_TOOLS_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/mise/conf.d/devbox.toml"
+
+# Where earlier setups put these tools, before they came from mise. Removed once
+# mise provides the tool: /usr/local/bin sits on PATH ahead of nothing mise
+# controls, and a stale copy there would keep answering in scripts that never
+# load the shell config.
+LEGACY_RELEASE_BINS=(
+  /usr/local/bin/kubelogin /usr/local/bin/kubectx /usr/local/bin/kubens
+  /usr/local/bin/k9s /usr/local/bin/stern /usr/local/bin/delta /usr/local/bin/lazygit
+  /usr/local/bin/glow /usr/local/bin/yq /usr/local/bin/sops /usr/local/bin/yazi
+  /usr/local/bin/ya /usr/local/bin/atuin
+  "$HOME/.local/bin/zoxide" "$HOME/.local/bin/starship"
+)
+
+# The apt packages earlier setups installed these tools from, each with the source
+# list and keyring setup added for it: purged, and the files removed, once mise
+# provides the tool. Left in place they would keep a second copy current (and
+# kubectl's source pins a minor). Each entry: package | binary | files.
+LEGACY_APT_TOOLS=(
+  "kubectl|kubectl|/etc/apt/sources.list.d/kubernetes.list /etc/apt/keyrings/kubernetes-apt-keyring.gpg"
+  "helm|helm|/etc/apt/sources.list.d/helm-stable-debian.list /usr/share/keyrings/helm.gpg"
+  "tofu|tofu|/etc/apt/sources.list.d/opentofu.list /etc/apt/keyrings/opentofu.gpg /etc/apt/keyrings/opentofu-repo.gpg"
+  "gh|gh|/etc/apt/sources.list.d/github-cli.list /usr/share/keyrings/githubcli-archive-keyring.gpg"
+  "eza|eza|/etc/apt/sources.list.d/gierens.list /etc/apt/keyrings/gierens.gpg"
+)
+
+mise_shims_dir() {
+  printf '%s\n' "${MISE_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/mise}/shims"
+}
+
+render_mise_tools() {
+  local spec flag tool version bins
+  cat <<'HEADER'
+# Generated by devbox (setup-ubuntu.sh) and rewritten on every run: edits here are lost.
+# The CLI tools devbox installs through mise (ADR 0020). update-ubuntu.sh moves the
+# `latest` ones with `mise upgrade`. Your own global tools go in
+# ~/.config/mise/config.toml, which mise reads alongside this file.
+HEADER
+  if [[ "$INSTALL_NODE" == "true" ]]; then
+    cat <<'SETTINGS'
+
+[settings]
+# A repo's .nvmrc / .node-version selects its Node, as with fnm and nvm before.
+# The default Node is in conf.d/node.toml.
+idiomatic_version_file_enable_tools = ["node"]
+SETTINGS
+  fi
+  printf '\n[tools]\n'
+  for spec in "${MISE_TOOL_SPECS[@]}"; do
+    IFS='|' read -r flag tool version bins <<<"$spec"
+    [[ "${!flag}" == "true" ]] || continue
+    printf '"%s" = "%s"  # %s\n' "$tool" "$version" "$bins"
+  done
+}
+
+# Older mise versions cannot read lockfile revision 4, and the aqua backend's
+# verification keeps improving; the apt package moves forward, anything else is
+# left to the user.
+ensure_mise_min_version() {
+  local have
+  have=$(mise --version 2>/dev/null | awk '{print $1}')
+  if [[ -n "$have" && "$(printf '%s\n%s\n' "$MISE_MIN_VERSION" "$have" | sort -V | head -1)" == "$MISE_MIN_VERSION" ]]; then
+    return 0
+  fi
+  if is_pkg_installed mise; then
+    echo "→ Upgrading mise ${have:-unknown} (devbox needs $MISE_MIN_VERSION or newer)"
+    sudo apt-get install -y --only-upgrade mise
+  else
+    echo "⚠ mise ${have:-unknown} is older than $MISE_MIN_VERSION and not from apt — run: mise self-update"
+  fi
+}
+
+ensure_mise_tools() {
+  if ! ensure_command mise; then
+    echo "⚠ mise is not installed (INSTALL_MISE=false?) — skipping the CLI tools it provides"
+    return
+  fi
+  ensure_mise_min_version
+
+  local file="$MISE_TOOLS_FILE" tmp missing token="${GITHUB_TOKEN:-${GH_TOKEN:-}}"
+  tmp="$(mktemp)"
+  render_mise_tools > "$tmp"
+  if [[ -f "$file" ]] && cmp -s "$tmp" "$file"; then
+    rm -f "$tmp"
+    echo "✓ $file current"
+  else
+    echo "→ Writing $file"
+    mkdir -p "$(dirname "$file")"
+    mv "$tmp" "$file"
+  fi
+
+  # Only this file's tools, from $HOME so no project mise.toml joins in. mise asks
+  # the GitHub API for `latest`; the anonymous limit is shared behind a NAT, so a
+  # token goes along when one is to hand: GITHUB_TOKEN, else `gh auth token`.
+  if [[ -z "$token" ]] && ensure_command gh; then token="$(gh auth token 2>/dev/null || true)"; fi
+  missing=$(cd "$HOME" && GITHUB_TOKEN="$token" mise ls --missing --json 2>/dev/null \
+    | jq -r --arg f "$file" 'to_entries[] | select(any(.value[]; .source.path == $f)) | .key' || true)
+  if [[ -z "$missing" ]]; then
+    echo "✓ mise tools installed"
+  else
+    echo "→ Installing with mise: $(echo "$missing" | tr '\n' ' ')"
+    # shellcheck disable=SC2086  # one tool per word
+    (cd "$HOME" && GITHUB_TOKEN="$token" mise install $missing)
+    echo "✓ mise tools installed"
+  fi
+
+  # The rest of this run uses them (starship preset, atuin import, delta).
+  case ":$PATH:" in *":$(mise_shims_dir):"*) ;; *) PATH="$(mise_shims_dir):$PATH"; export PATH ;; esac
+
+  local path bin
+  for path in "${LEGACY_RELEASE_BINS[@]}"; do
+    [[ -e "$path" ]] || continue
+    bin="$(basename "$path")"
+    (cd "$HOME" && mise which "$bin" >/dev/null 2>&1) || continue
+    echo "→ Removing $path — mise provides $bin now"
+    if [[ "$path" == /usr/local/* ]]; then sudo rm -f "$path"; else rm -f "$path"; fi
+  done
+
+  local entry pkg files file leftover
+  for entry in "${LEGACY_APT_TOOLS[@]}"; do
+    IFS='|' read -r pkg bin files <<<"$entry"
+    leftover=()
+    for file in $files; do [[ -e "$file" ]] && leftover+=("$file"); done
+    is_pkg_installed "$pkg" || (( ${#leftover[@]} )) || continue
+    (cd "$HOME" && mise which "$bin" >/dev/null 2>&1) || continue
+    if is_pkg_installed "$pkg"; then
+      echo "→ Removing the apt $pkg — mise provides $bin now"
+      sudo apt-get purge -y "$pkg"
+    fi
+    if (( ${#leftover[@]} )); then
+      echo "→ Removing the $pkg apt source: ${leftover[*]}"
+      sudo rm -f "${leftover[@]}"
+    fi
+  done
+}
+
 # 1Password's own apt repo, laid out as their install docs do it: keyring, source,
 # and the debsig policy that verifies their .debs. Serves both the CLI and the
 # desktop app, and update-ubuntu.sh's apt upgrade keeps both current.
@@ -702,37 +778,41 @@ ensure_1password_app() {
   ensure_pkg 1password
 }
 
-# Node comes from fnm, not apt. Client repos pin their own Node (.nvmrc,
-# .node-version, package.json engines) and fnm switches on `cd`, without the
-# shell-startup cost of sourcing nvm.sh. NODE_MAJOR_VERSION is only the *default*.
+# Node comes from mise, not apt (ADR 0020; fnm before it). Client repos pin their
+# own Node (.nvmrc, .node-version, mise.toml) and mise switches on `cd`: devbox.toml
+# turns on its reading of the first two (idiomatic_version_file_enable_tools).
+# NODE_MAJOR_VERSION is only the *default*.
 #
-# Keyed on the pinned major rather than on `node` existing, like ensure_dotnet:
-# fnm installs versions side by side, so bumping the pin and rerunning adds the
-# new major and removes nothing. Moving the default onto it is a decision, not a
-# refresh, so a rerun only reports that; `update-ubuntu.sh --pins` asks and moves it.
+# The default lives in NODE_DEFAULT_FILE, apart from the rendered devbox.toml: it is
+# written once and then left alone, because moving it changes every shell outside a
+# pinned project — a decision, not a refresh (ADR 0011). `update-ubuntu.sh --pins`
+# asks and moves it; a rerun only reports a gap. mise upgrade (update-ubuntu.sh)
+# moves it to the newest patch of its major.
 #
 # npm globals go to NPM_GLOBAL_PREFIX rather than the active Node's own prefix.
-# fnm gives every version its own, so globals would otherwise vanish on each patch
+# mise gives every version its own, so globals would otherwise vanish on each patch
 # update and inside any project whose .nvmrc selects another Node. It is
 # user-owned, so no sudo, and the default (~/.local) drops the binaries into
 # ~/.local/bin, which is already on PATH.
+NODE_DEFAULT_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/mise/conf.d/node.toml"
 
-# Put fnm and its default Node on PATH for this (non-interactive) script.
-# ~/.config/devbox/<shell>rc does the same for interactive shells.
-activate_fnm() {
-  [[ -x "$FNM_DIR/fnm" ]] || return 1
-  export FNM_DIR
-  case ":$PATH:" in *":$FNM_DIR:"*) ;; *) export PATH="$FNM_DIR:$PATH" ;; esac
-  # A set but missing XDG_RUNTIME_DIR (WSL without a systemd login session) makes
-  # fnm env fail; it falls back to ~/.local/state without one.
-  if [[ -n "${XDG_RUNTIME_DIR:-}" && ! -w "$XDG_RUNTIME_DIR" ]]; then
-    eval "$(env -u XDG_RUNTIME_DIR fnm env --shell bash)"
-  else
-    eval "$(fnm env --shell bash)"
-  fi
+render_node_default() {
+  cat <<NODE
+# Written by devbox (setup-ubuntu.sh) when missing, and then left alone: edit it to
+# choose another default, or let \`bash update-ubuntu.sh --pins\` move it to the pin.
+# The Node every folder gets that does not pin its own (.nvmrc, .node-version, mise.toml).
+[tools]
+node = "$1"
+NODE
 }
 
-# The version fnm's `default` alias points at (e.g. v24.21.0), or nothing.
+# The default Node major in NODE_DEFAULT_FILE (e.g. 26), or nothing.
+node_default_major() {
+  sed -n 's/^node = "\([^"]*\)".*/\1/p' "$NODE_DEFAULT_FILE" 2>/dev/null | head -1
+}
+
+# The version fnm's `default` alias points at (e.g. v24.21.0), or nothing: what a
+# machine moving off fnm ran, kept as its mise default.
 fnm_default_version() {
   local link
   link="$(readlink "$FNM_DIR/aliases/default" 2>/dev/null)" || return 0
@@ -746,7 +826,7 @@ npm_global_installed() {
 }
 
 
-# Earlier Node installs fnm supersedes: apt's nodejs, NodeSource, nvm, and globals
+# Earlier Node installs mise supersedes: apt's nodejs, NodeSource, nvm, and globals
 # in the root-owned prefix those used. Each is left alone unless you say so —
 # purging apt's nodejs takes its reverse dependencies with it, and the nvm lines
 # are your own rc edits — so every step asks first (MIGRATE_LEGACY_NODE: ask |
@@ -785,7 +865,7 @@ migrate_legacy_node() {
   local dir bin pkgs pkg rc apt_pkgs n
 
   # 1. Globals first, while their old Node still exists to have installed them:
-  #    reinstall each into NPM_GLOBAL_PREFIX under fnm, then drop the old copy and
+  #    reinstall each into NPM_GLOBAL_PREFIX under mise's Node, then drop the old copy and
   #    its bin links. Nothing is lost — anything you had, you keep.
   for dir in /usr/local/lib/node_modules /usr/lib/node_modules; do
     [[ "$dir" == "$NPM_GLOBAL_PREFIX/lib/node_modules" ]] && continue
@@ -805,7 +885,7 @@ migrate_legacy_node() {
     fi
   done
 
-  # 2. nvm: its rc lines (backed up first) and its directory. fnm's block already
+  # 2. nvm: its rc lines (backed up first) and its directory. mise's shims already
   #    wins PATH, so this only buys back the shell-startup time.
   local nvm_rcs=()
   for rc in "$HOME/.bashrc" "$HOME/.zshrc"; do
@@ -844,36 +924,44 @@ migrate_legacy_node() {
 }
 
 ensure_node() {
-  if activate_fnm; then
-    echo "✓ fnm already installed ($(fnm --version))"
+  if ! ensure_command mise; then
+    echo "⚠ mise is not installed (INSTALL_MISE=false?) — skipping Node"
+    return
+  fi
+  case ":$PATH:" in *":$(mise_shims_dir):"*) ;; *) PATH="$(mise_shims_dir):$PATH"; export PATH ;; esac
+
+  local default from=""
+  if [[ -f "$NODE_DEFAULT_FILE" ]]; then
+    echo "✓ $NODE_DEFAULT_FILE sets the default Node"
   else
-    echo "→ Installing fnm"
-    # --skip-shell: the installer would append an unmanaged block to one rc file;
-    # ~/.config/devbox/<shell>rc initialises fnm for both shells.
-    curl -fsSL https://fnm.vercel.app/install | bash -s -- --install-dir "$FNM_DIR" --skip-shell
-    activate_fnm
-    echo "✓ fnm installed ($(fnm --version))"
+    default="$NODE_MAJOR_VERSION"
+    # A machine moving off fnm keeps the major it ran; moving it is --pins' call.
+    from="$(fnm_default_version)"; from="${from#v}"; from="${from%%.*}"
+    [[ -n "$from" ]] && default="$from"
+    echo "→ Writing $NODE_DEFAULT_FILE (default Node ${default}${from:+, the major fnm ran})"
+    mkdir -p "$(dirname "$NODE_DEFAULT_FILE")"
+    render_node_default "$default" > "$NODE_DEFAULT_FILE"
+  fi
+  default="$(node_default_major)"
+
+  # From $HOME, so no project's own Node version joins in.
+  if (cd "$HOME" && mise where node >/dev/null 2>&1); then
+    echo "✓ node ${default} installed (mise)"
+  else
+    echo "→ Installing Node.js ${default} (mise)"
+    (cd "$HOME" && mise install node)
+    echo "✓ node $(cd "$HOME" && node --version) installed"
+  fi
+  if [[ "$default" != "$NODE_MAJOR_VERSION" ]]; then
+    echo "⚠ default Node is ${default}, pin is ${NODE_MAJOR_VERSION} — move it with: bash update-ubuntu.sh --pins"
   fi
 
-  if fnm list 2>/dev/null | grep -qE "^\* v${NODE_MAJOR_VERSION}\."; then
-    echo "✓ node ${NODE_MAJOR_VERSION}.x already installed (fnm)"
-  else
-    echo "→ Installing Node.js ${NODE_MAJOR_VERSION}.x (fnm)"
-    fnm install "$NODE_MAJOR_VERSION"
+  # fnm and every Node it installed: unused once mise provides Node, since the
+  # generated rc no longer loads it. Globals live in NPM_GLOBAL_PREFIX, not here.
+  if [[ -d "$FNM_DIR" ]] && (cd "$HOME" && mise which node >/dev/null 2>&1); then
+    echo "→ Removing fnm ($FNM_DIR) — mise provides Node now"
+    rm -rf "$FNM_DIR" "${XDG_STATE_HOME:-$HOME/.local/state}/fnm_multishells"
   fi
-
-  local default
-  default="$(fnm_default_version)"
-  if [[ -z "$default" ]]; then
-    echo "→ Setting fnm default to ${NODE_MAJOR_VERSION}.x"
-    fnm default "$NODE_MAJOR_VERSION"
-  elif [[ "$default" == "v${NODE_MAJOR_VERSION}."* ]]; then
-    echo "✓ fnm default is $default"
-  else
-    echo "⚠ fnm default is $default, pin is ${NODE_MAJOR_VERSION}.x — move it with: bash update-ubuntu.sh --pins"
-  fi
-  # Re-evaluate: the multishell link fnm env made above predates any default.
-  activate_fnm
 
   # Read from ~/.npmrc: npm refuses `npm config get prefix` ("protected"), and
   # `npm prefix -g` output is masked as npm_global_installed explains.
@@ -900,6 +988,17 @@ ensure_node() {
     echo "✓ ncu installed"
   fi
 
+  # Node stopped bundling corepack in 25. Repos that pin pnpm or yarn through
+  # package.json's packageManager still expect it, so it is a global like ncu.
+  # Not enabled: `corepack enable` is the repo owner's choice, as before.
+  if npm_global_installed corepack; then
+    echo "✓ corepack already installed"
+  else
+    echo "→ Installing corepack (no longer bundled with Node 25+)"
+    npm install -g corepack
+    echo "✓ corepack installed"
+  fi
+
   if [[ "$INSTALL_CODEX" == "true" ]]; then
     if npm_global_installed @openai/codex; then
       echo "✓ Codex already installed"
@@ -913,7 +1012,7 @@ ensure_node() {
 
 # Claude Code, from Anthropic's installer rather than as an npm global. The native
 # install lands in ~/.local/bin and updates itself in the background, which is the
-# upstream-recommended path, and it does not tie `claude` to whichever Node fnm
+# upstream-recommended path, and it does not tie `claude` to whichever Node mise
 # has active. No Node dependency either — npm ships the same native binary, it
 # just wraps it in a package.
 ensure_claude_code() {
@@ -1018,28 +1117,6 @@ migrate_wsl_t3_cli() {
 }
 
 
-ensure_zoxide() {
-  if ensure_command zoxide; then
-    echo "✓ zoxide already installed"
-  else
-    echo "→ Installing zoxide"
-    # Not zoxide's install.sh: it asks the GitHub API for the latest release
-    # anonymously, which fails behind a shared IP (CI runners, a corporate NAT).
-    # gh_latest_tag authenticates when a token is to hand. The update-ubuntu.sh
-    # counterpart is install_zoxide there.
-    local version num tmp
-    version=$(gh_latest_tag ajeetdsouza/zoxide)   # e.g. v0.10.0
-    num="${version#v}"
-    tmp=$(mktemp -d)
-    # uname -m (x86_64 / aarch64) is zoxide's own asset naming.
-    curl -fsSL "https://github.com/ajeetdsouza/zoxide/releases/download/${version}/zoxide-${num}-$(uname -m)-unknown-linux-musl.tar.gz" \
-      | tar -xz -C "$tmp" zoxide
-    install -Dm0755 "$tmp/zoxide" "$HOME/.local/bin/zoxide"
-    rm -rf "$tmp"
-    echo "✓ zoxide ${version} installed"
-  fi
-}
-
 ensure_bat() {
   ensure_pkg bat
   # Debian/Ubuntu ship the binary as batcat (name clash); provide a `bat` shim like fd.
@@ -1054,173 +1131,26 @@ ensure_bat() {
   fi
 }
 
-ensure_eza() {
-  if ensure_command eza; then
-    echo "✓ eza already installed"
-  else
-    echo "→ Installing eza (gierens apt repo)"
-    sudo mkdir -p /etc/apt/keyrings
-    if [[ ! -f /etc/apt/keyrings/gierens.gpg ]]; then
-      curl -fsSL https://raw.githubusercontent.com/eza-community/eza/main/deb.asc \
-        | sudo gpg --dearmor -o /etc/apt/keyrings/gierens.gpg
-      sudo chmod 0644 /etc/apt/keyrings/gierens.gpg
-    fi
-    if [[ ! -f /etc/apt/sources.list.d/gierens.list ]]; then
-      echo "deb [signed-by=/etc/apt/keyrings/gierens.gpg] http://deb.gierens.de stable main" \
-        | sudo tee /etc/apt/sources.list.d/gierens.list > /dev/null
-      sudo apt-get update -y
-    fi
-    sudo apt-get install -y eza
-    echo "✓ eza installed"
-  fi
-}
-
-
-ensure_delta() {
-  if ensure_command delta; then
-    echo "✓ delta already installed"
-  else
-    echo "→ Installing git-delta (latest)"
-    local version dpkg_arch arch
-    version=$(gh_latest_tag dandavison/delta)   # tags have no leading 'v' (e.g. 0.18.2)
-    dpkg_arch=$(dpkg --print-architecture)
-    arch=$([ "$dpkg_arch" = "amd64" ] && echo "x86_64" || echo "aarch64")
-    curl -fsSL "https://github.com/dandavison/delta/releases/download/${version}/delta-${version}-${arch}-unknown-linux-gnu.tar.gz" \
-      | sudo tar -xz --strip-components=1 -C /usr/local/bin "delta-${version}-${arch}-unknown-linux-gnu/delta"
-    echo "✓ delta ${version} installed"
-  fi
-  # Wire delta into git as the diff pager (idempotent)
+# delta comes from mise (ensure_mise_tools); this wires it into git as the diff pager.
+configure_delta() {
   ensure_git_config "core.pager" "delta"
   ensure_git_config "interactive.diffFilter" "delta --color-only"
   ensure_git_config "delta.navigate" "true"
 }
 
-ensure_lazygit() {
-  if ensure_command lazygit; then
-    echo "✓ lazygit already installed"
-    return
-  fi
-  echo "→ Installing lazygit (latest)"
-  local version num dpkg_arch arch
-  version=$(gh_latest_tag jesseduffield/lazygit)   # e.g. v0.44.1
-  num="${version#v}"
-  dpkg_arch=$(dpkg --print-architecture)
-  arch=$([ "$dpkg_arch" = "amd64" ] && echo "x86_64" || echo "arm64")
-  curl -fsSL "https://github.com/jesseduffield/lazygit/releases/download/${version}/lazygit_${num}_Linux_${arch}.tar.gz" \
-    | sudo tar -xz -C /usr/local/bin lazygit
-  echo "✓ lazygit ${version} installed"
-}
-
-ensure_stern() {
-  if ensure_command stern; then
-    echo "✓ stern already installed"
-    return
-  fi
-  echo "→ Installing stern (latest)"
-  local version num dpkg_arch
-  version=$(gh_latest_tag stern/stern)   # e.g. v1.30.0
-  num="${version#v}"
-  dpkg_arch=$(dpkg --print-architecture)   # amd64 / arm64 — matches stern's asset naming
-  curl -fsSL "https://github.com/stern/stern/releases/download/${version}/stern_${num}_linux_${dpkg_arch}.tar.gz" \
-    | sudo tar -xz -C /usr/local/bin stern
-  echo "✓ stern ${version} installed"
-}
-
-ensure_glow() {
-  if ensure_command glow; then
-    echo "✓ glow already installed"
-    return
-  fi
-  echo "→ Installing glow (latest)"
-  local version num dpkg_arch arch dir
-  version=$(gh_latest_tag charmbracelet/glow)   # e.g. v3.0.0
-  num="${version#v}"
-  dpkg_arch=$(dpkg --print-architecture)
-  arch=$([ "$dpkg_arch" = "amd64" ] && echo "x86_64" || echo "arm64")
-  dir="glow_${num}_Linux_${arch}"   # the tarball wraps the binary in this directory
-  curl -fsSL "https://github.com/charmbracelet/glow/releases/download/${version}/${dir}.tar.gz" \
-    | sudo tar -xz --strip-components=1 -C /usr/local/bin "${dir}/glow"
-  echo "✓ glow ${version} installed"
-}
-
-# mikefarah's yq: one static binary. Ubuntu's apt `yq` is a different tool (the
-# Python jq wrapper, different syntax), so it comes from the GitHub release instead.
-ensure_yq() {
-  if ensure_command yq; then
-    echo "✓ yq already installed"
-    return
-  fi
-  echo "→ Installing yq (latest)"
-  local version dpkg_arch tmp
-  version=$(gh_latest_tag mikefarah/yq)   # e.g. v4.54.2
-  dpkg_arch=$(dpkg --print-architecture)   # amd64 / arm64 — matches yq's asset naming
-  tmp=$(mktemp -d)
-  curl -fsSL -o "$tmp/yq" "https://github.com/mikefarah/yq/releases/download/${version}/yq_linux_${dpkg_arch}"
-  sudo install -m 0755 "$tmp/yq" /usr/local/bin/yq
-  rm -rf "$tmp"
-  echo "✓ yq ${version} installed"
-}
-
-ensure_sops() {
-  if ensure_command sops; then
-    echo "✓ sops already installed"
-    return
-  fi
-  echo "→ Installing sops (latest)"
-  local version dpkg_arch tmp
-  version=$(gh_latest_tag getsops/sops)   # e.g. v3.13.3
-  dpkg_arch=$(dpkg --print-architecture)
-  tmp=$(mktemp -d)
-  curl -fsSL -o "$tmp/sops" "https://github.com/getsops/sops/releases/download/${version}/sops-${version}.linux.${dpkg_arch}"
-  sudo install -m 0755 "$tmp/sops" /usr/local/bin/sops
-  rm -rf "$tmp"
-  echo "✓ sops ${version} installed"
-}
-
-# The musl build: statically linked, so it runs on any glibc (the devcontainer's
-# 22.04 included). Ships `ya`, yazi's plugin/package manager, alongside — guarded
-# here too, which also tells the audit both binaries belong to setup.
-ensure_yazi() {
-  if ensure_command yazi && ensure_command ya; then
-    echo "✓ yazi already installed"
-    return
-  fi
-  echo "→ Installing yazi (latest)"
-  local version dpkg_arch arch dir tmp
-  version=$(gh_latest_tag sxyazi/yazi)   # e.g. v26.9.1
-  dpkg_arch=$(dpkg --print-architecture)
-  arch=$([ "$dpkg_arch" = "amd64" ] && echo "x86_64" || echo "aarch64")
-  dir="yazi-${arch}-unknown-linux-musl"
-  tmp=$(mktemp -d)
-  curl -fsSL -o "$tmp/yazi.zip" "https://github.com/sxyazi/yazi/releases/download/${version}/${dir}.zip"
-  unzip -q -j "$tmp/yazi.zip" "${dir}/yazi" "${dir}/ya" -d "$tmp"
-  sudo install -m 0755 "$tmp/yazi" "$tmp/ya" /usr/local/bin/
-  rm -rf "$tmp"
-  echo "✓ yazi ${version} installed"
-}
-
-# atuin: shell history in SQLite. Installs the binary, writes a starting config once
+# atuin: shell history in SQLite. The binary comes from mise (ensure_mise_tools); this
+# writes a starting config once
 # (never over one that exists — it is the user's to edit), and imports ~/.zsh_history
 # once, while atuin has no history database yet. Its shell init lives in
 # ~/.config/devbox/zshrc. Current releases keep both under ~/.atuin; older ones used
 # ~/.config/atuin + ~/.local/share/atuin, which count as existing too. Both checks
 # look at the files rather than ask atuin: any atuin command (even `atuin info`)
 # writes a default config and an empty database first, hiding a fresh install.
-ensure_atuin() {
-  if ensure_command atuin; then
-    echo "✓ atuin already installed"
-  else
-    echo "→ Installing atuin (latest)"
-    local version dpkg_arch arch dir
-    version=$(gh_latest_tag atuinsh/atuin)   # e.g. v18.24.3
-    dpkg_arch=$(dpkg --print-architecture)
-    arch=$([ "$dpkg_arch" = "amd64" ] && echo "x86_64" || echo "aarch64")
-    dir="atuin-${arch}-unknown-linux-musl"
-    curl -fsSL "https://github.com/atuinsh/atuin/releases/download/${version}/${dir}.tar.gz" \
-      | sudo tar -xz --strip-components=1 -C /usr/local/bin "${dir}/atuin"
-    echo "✓ atuin ${version} installed"
+configure_atuin() {
+  if ! ensure_command atuin; then
+    echo "⚠ atuin is not installed (it comes from mise) — skipping its config"
+    return
   fi
-
   local config="${ATUIN_CONFIG_DIR:-$HOME/.atuin}/config.toml"
   local legacy_config="${XDG_CONFIG_HOME:-$HOME/.config}/atuin/config.toml"
   local db="$HOME/.atuin/data/history.db"
@@ -1318,14 +1248,13 @@ DEVBOX_RC_DIR="$HOME/.config/devbox"
 MANAGED_END='# --- end devbox block ---'
 
 render_devbox_rc() {
-  local shell="$1" fnm_dir="$FNM_DIR" dotnet_dir="$DOTNET_INSTALL_DIR"
+  local shell="$1" dotnet_dir="$DOTNET_INSTALL_DIR"
   case "$shell" in
     zsh|bash) ;;
     *) echo "render_devbox_rc: unknown shell '$shell' (bash|zsh)" >&2; return 1 ;;
   esac
   # Written as $HOME/... when under the home directory, so the file reads the same
   # on every machine and for every user.
-  [[ "$fnm_dir" == "$HOME/"* ]] && fnm_dir="\$HOME/${fnm_dir#"$HOME"/}"
   [[ "$dotnet_dir" == "$HOME/"* ]] && dotnet_dir="\$HOME/${dotnet_dir#"$HOME"/}"
 
   cat <<HEADER
@@ -1334,29 +1263,22 @@ render_devbox_rc() {
 # ~/.${shell}rc — lines above the loader run before this file, lines below it run
 # after it and win. The section order below is load-bearing; each says why.
 
-# ~/.local/bin holds starship, zoxide, claude and the fd/bat/aspire/opencode shims.
+# ~/.local/bin holds claude and the fd/bat/aspire/opencode shims.
 case ":\$PATH:" in *":\$HOME/.local/bin:"*) ;; *) export PATH="\$HOME/.local/bin:\$PATH" ;; esac
 HEADER
 
-  if [[ "$INSTALL_NODE" == "true" ]]; then
-    cat <<FNM
+  if [[ "$INSTALL_MISE" == "true" ]]; then
+    cat <<'SHIMS'
 
-# Node (fnm). --use-on-cd switches Node on entering a directory that carries
-# .nvmrc / .node-version / package.json engines; elsewhere the fnm default applies.
-# npm globals live in one prefix shared by every version (~/.npmrc).
-# fnm keeps its per-shell link under \$XDG_RUNTIME_DIR when that is set, and fails
-# outright when WSL sets it but never created /run/user/<uid> (no systemd login
-# session). Node then never reaches PATH, nor anything started from this shell.
-if [ -x "$fnm_dir/fnm" ]; then
-  export FNM_DIR="$fnm_dir"
-  export PATH="\$FNM_DIR:\$PATH"
-  if [ -n "\${XDG_RUNTIME_DIR:-}" ] && [ ! -w "\$XDG_RUNTIME_DIR" ]; then
-    eval "\$(env -u XDG_RUNTIME_DIR fnm env --use-on-cd --shell $shell)"
-  else
-    eval "\$(fnm env --use-on-cd --shell $shell)"
-  fi
-fi
-FNM
+# The CLI tools and Node from mise (~/.config/mise/conf.d/): its shims, ahead of
+# everything below that initialises one of them (zoxide, atuin, starship). They stay
+# on PATH for scripts too, and pick each folder's Node (.nvmrc, .node-version);
+# `mise activate` further down adds the per-folder [env]. npm globals live in one
+# prefix shared by every Node version (~/.npmrc).
+__devbox_mise_shims="${MISE_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/mise}/shims"
+case ":$PATH:" in *":$__devbox_mise_shims:"*) ;; *) export PATH="$__devbox_mise_shims:$PATH" ;; esac
+unset __devbox_mise_shims
+SHIMS
   fi
 
   if [[ "$INSTALL_DOTNET" == "true" ]]; then
@@ -1526,6 +1448,7 @@ ZATUIN
   render_devbox_editor
   render_devbox_op
   render_devbox_browser
+  render_devbox_ssh_agent
 
   cat <<'ZCWD'
 
@@ -1579,6 +1502,7 @@ BHIST
   render_devbox_editor
   render_devbox_op
   render_devbox_browser
+  render_devbox_ssh_agent
 
   cat <<'BCWD'
 
@@ -1691,6 +1615,20 @@ OPEXE
 # tried first by all of them, and gh too. It points at a launcher script rather
 # than at msedge.exe: xdg-open and gh split $BROWSER on spaces, and the path has
 # them. Checked at shell start like the op alias, so native Ubuntu is unaffected.
+# SSH_AUTH_SOCK → devbox's ssh-agent service (ensure_ssh_agent), unless the session
+# already has an agent: a desktop's, or one forwarded in. Checked at shell start
+# like the rest, so the render stays a pure function of PARAMETERS.
+render_devbox_ssh_agent() {
+  [[ "$ENSURE_SSH_AGENT" == "true" ]] || return 0
+  cat <<AGENT
+
+# ssh-agent that git signs commits through (ADR 0022): the session's own agent wins.
+if [ -z "\${SSH_AUTH_SOCK:-}" ] && [ -S "\${XDG_RUNTIME_DIR:-/run/user/\$(id -u)}/$SSH_AGENT_SOCKET_NAME" ]; then
+  export SSH_AUTH_SOCK="\${XDG_RUNTIME_DIR:-/run/user/\$(id -u)}/$SSH_AGENT_SOCKET_NAME"
+fi
+AGENT
+}
+
 render_devbox_browser() {
   [[ "$BROWSER_USE_WINDOWS_EDGE" == "true" ]] || return 0
   cat <<'EDGE'
@@ -1735,7 +1673,7 @@ LAUNCHER
 # starship's per-prompt hook must run before mise's.
 render_devbox_prompt_tools() {
   local shell="$1" code_dir="$CODE_DIR"
-  # As $HOME/... when under the home directory, like the fnm and dotnet paths above.
+  # As $HOME/... when under the home directory, like the dotnet path above.
   [[ "$code_dir" == "$HOME/"* ]] && code_dir="\$HOME/${code_dir#"$HOME"/}"
   if [[ "$INSTALL_ZOXIDE" == "true" ]]; then
     cat <<ZOX
@@ -1944,13 +1882,11 @@ ensure_devbox_shell_config() {
   rm -f "$body"
 }
 
-ensure_starship() {
-  # Install binary
-  if ensure_command starship; then
-    echo "✓ starship already installed"
-  else
-    echo "→ Installing starship"
-    curl -fsSL https://starship.rs/install.sh | sh -s -- --yes --bin-dir "$HOME/.local/bin"
+configure_starship() {
+  # The binary comes from mise (ensure_mise_tools).
+  if ! ensure_command starship; then
+    echo "⚠ starship is not installed (it comes from mise) — skipping its preset"
+    return
   fi
 
   # Apply a preset once — never clobber an existing starship.toml the user may have edited
@@ -1961,8 +1897,6 @@ ensure_starship() {
   elif [[ -n "$STARSHIP_PRESET" ]]; then
     echo "→ Applying starship preset: $STARSHIP_PRESET"
     mkdir -p "$config_dir"
-    # starship lives in ~/.local/bin, which may not be on PATH in this non-login shell yet
-    if ! ensure_command starship; then export PATH="$HOME/.local/bin:$PATH"; fi
     starship preset "$STARSHIP_PRESET" -o "$config_file"
     echo "✓ Preset saved to $config_file"
   fi
@@ -1979,9 +1913,8 @@ ensure_starship() {
 # Keyed on the pinned SDK, not on "is dotnet present at all". .NET SDKs install
 # side by side, so bumping DOTNET_SDK_VERSION and rerunning adds the new one and
 # leaves the old in place — nothing is removed and no project stops building.
-# (ensure_node does the same for Node majors under fnm. kubectl cannot: its pin
-# replaces the installed minor, so it stays guarded and is handled by
-# `update-ubuntu.sh --pins`.) `update-ubuntu.sh` moves each installed major to its
+# (kubectl's pin moves the same way, through mise — ADR 0025; Node's default does
+# not, see ensure_node.) `update-ubuntu.sh` moves each installed major to its
 # newest band.
 
 # Put DOTNET_INSTALL_DIR on PATH for this (non-interactive) script, ahead of any
@@ -2157,8 +2090,8 @@ ensure_dotnet_tool_shim() {
 # does the npm globals.
 #
 # Tools land in ~/.dotnet/tools, which nothing here puts on PATH. Rather than add
-# another rc-file PATH line, shim into ~/.local/bin, which ensure_starship already
-# guarantees is on PATH — the same trade ensure_aspire makes. The shim is also what
+# another rc-file PATH line, shim into ~/.local/bin, which the generated shell config
+# puts on PATH — the same trade ensure_aspire makes. The shim is also what
 # lets `dotnet ef` find dotnet-ef: the muxer looks for dotnet-<name> on PATH. Should
 # this list grow past a handful, one PATH entry becomes the better deal.
 #
@@ -2220,12 +2153,102 @@ docker_check() {
   fi
 }
 
+# git's gpg.ssh.program on this machine, ~/.config/devbox/ssh-sign (ADR 0022).
+# git signs through `ssh-keygen -Y sign`, which finds the agent through
+# SSH_AUTH_SOCK alone. Programs that never read the generated rc — the T3 Code
+# server and its agents, which Windows starts in WSL, a cron job — have none, so
+# this finds devbox's agent socket itself. When the key is not loaded yet (after
+# every WSL start), it asks for the passphrase if there is a terminal, and
+# otherwise fails with a message that says what to do: an agent run by a tool has
+# no terminal, so it cannot sign until you `ssh-add` once.
+render_devbox_ssh_sign() {
+  local key="$SSH_KEY_PATH"
+  [[ "$key" == "$HOME/"* ]] && key="\$HOME/${key#"$HOME"/}"
+  cat <<SIGN
+#!/bin/sh
+# Generated by devbox (setup-ubuntu.sh) and rewritten on every run: edits here are lost.
+# git's gpg.ssh.program (set in ~/.config/devbox/gitconfig): ssh-keygen, with
+# devbox's ssh-agent found even when the caller never read the shell config.
+if [ -z "\${SSH_AUTH_SOCK:-}" ]; then
+  sock="\${XDG_RUNTIME_DIR:-/run/user/\$(id -u)}/$SSH_AGENT_SOCKET_NAME"
+  [ -S "\$sock" ] && SSH_AUTH_SOCK="\$sock" && export SSH_AUTH_SOCK
+fi
+if [ "\$1" = "-Y" ] && [ "\$2" = "sign" ]; then
+  pub="" prev=""
+  for arg; do [ "\$prev" = "-f" ] && pub="\$arg"; prev="\$arg"; done
+  if [ -f "\$pub" ] && ! ssh-add -L 2>/dev/null | grep -qF "\$(awk '{print \$2}' "\$pub")"; then
+    key="$key"
+    if [ -f "\$key" ] && (: </dev/tty) 2>/dev/null; then
+      echo "devbox: loading your signing key into the agent (once per WSL start)" >&2
+      ssh-add "\$key" </dev/tty >&2
+    else
+      echo "devbox: your signing key is not loaded in the agent — run ssh-add in a WSL terminal (once per WSL start), then retry" >&2
+    fi
+  fi
+fi
+exec ssh-keygen "\$@"
+SIGN
+}
+
+# The git config only this machine should see, pulled in through include.path.
+# Not in ~/.gitconfig itself: VS Code copies that file into dev containers, where
+# the wrapper does not exist — and git skips an include file that is missing, so
+# a container signs with plain ssh-keygen through the agent VS Code forwards.
+render_devbox_gitconfig() {
+  cat <<GITCONFIG
+# Generated by devbox (setup-ubuntu.sh) and rewritten on every run: edits here are lost.
+# Included from ~/.gitconfig; settings for this machine only (see setup-ubuntu.sh).
+[gpg "ssh"]
+	program = $DEVBOX_RC_DIR/ssh-sign
+GITCONFIG
+}
+
+# Write a generated file when it differs; $3 is its mode.
+write_generated() {
+  local file="$1" body="$2" mode="$3"
+  if [[ -f "$file" ]] && cmp -s "$body" "$file" && [[ "$(stat -c %a "$file")" == "$mode" ]]; then
+    echo "✓ ${file/#$HOME/\~} already current"
+  else
+    echo "→ Writing ${file/#$HOME/\~}"
+    mkdir -p "$(dirname "$file")"
+    install -m "$mode" "$body" "$file"
+  fi
+}
+
 ensure_git_signing() {
-  # SSH-sign commits/tags with the key we generate. GitHub verifies these once the
-  # SAME public key is added as a *Signing key* (in addition to an Authentication key).
+  # SSH-sign commits/tags through the agent. GitHub verifies them once the public key
+  # is added there as a *Signing key*. user.signingkey holds the key itself (key::),
+  # not a path: git then signs with whichever agent holds it — this one, or the one
+  # VS Code forwards into a dev container, where ~/.ssh does not exist (ADR 0022).
   [[ -f "${SSH_KEY_PATH}.pub" ]] || { echo "⚠ No SSH key at ${SSH_KEY_PATH}.pub; skipping commit signing."; return; }
   ensure_git_config "gpg.format" "ssh"
-  ensure_git_config "user.signingkey" "${SSH_KEY_PATH}.pub"
+  ensure_git_config "user.signingkey" "key::$(awk '{print $1" "$2}' "${SSH_KEY_PATH}.pub")"
+  # So `git log --show-signature` can verify your own commits: without an allowed
+  # signers file git reports every SSH signature as unverifiable. Appended to, never
+  # rewritten — it may list colleagues' keys too.
+  local signers="${XDG_CONFIG_HOME:-$HOME/.config}/git/allowed_signers" line
+  line="$(git config --global --get user.email) namespaces=\"git\" $(awk '{print $1" "$2}' "${SSH_KEY_PATH}.pub")"
+  if grep -qxF "$line" "$signers" 2>/dev/null; then
+    echo "✓ $signers lists your signing key"
+  else
+    echo "→ Adding your signing key to $signers"
+    mkdir -p "$(dirname "$signers")"
+    printf '%s\n' "$line" >> "$signers"
+  fi
+  ensure_git_config "gpg.ssh.allowedSignersFile" "$signers"
+
+  local body include="$DEVBOX_RC_DIR/gitconfig"
+  body="$(mktemp)"
+  render_devbox_ssh_sign > "$body"; write_generated "$DEVBOX_RC_DIR/ssh-sign" "$body" 755
+  render_devbox_gitconfig > "$body"; write_generated "$include" "$body" 644
+  rm -f "$body"
+  # include.path can hold several values (yours too), so it is added, never set.
+  if [[ $'\n'"$(git config --global --get-all include.path 2>/dev/null)"$'\n' == *$'\n'"$include"$'\n'* ]]; then
+    echo "✓ ~/.gitconfig includes ${include/#$HOME/\~}"
+  else
+    echo "→ Including ${include/#$HOME/\~} from ~/.gitconfig"
+    git config --global --add include.path "$include"
+  fi
   ensure_git_config "commit.gpgsign" "true"
   ensure_git_config "tag.gpgsign" "true"
 }
@@ -2243,8 +2266,25 @@ fi
 
 # `--render-browser` prints the generated ~/.config/devbox/browser (nothing when
 # BROWSER_USE_WINDOWS_EDGE=false) and exits, for the same audit diff.
+# `--render-mise` prints the generated MISE_TOOLS_FILE and exits, for audit-ubuntu.sh.
+if [[ "${1:-}" == "--render-mise" ]]; then
+  render_mise_tools
+  exit 0
+fi
+
 if [[ "${1:-}" == "--render-browser" ]]; then
   render_devbox_browser_script
+  exit
+fi
+
+# `--render-ssh-sign` / `--render-gitconfig` print ~/.config/devbox/ssh-sign and
+# ~/.config/devbox/gitconfig, the same way, for the audit.
+if [[ "${1:-}" == "--render-ssh-sign" ]]; then
+  render_devbox_ssh_sign
+  exit
+fi
+if [[ "${1:-}" == "--render-gitconfig" ]]; then
+  render_devbox_gitconfig
   exit
 fi
 
@@ -2290,28 +2330,13 @@ fi
 TOTAL_STEPS=7  # apt update, base packages, zsh, fd shim, code dir, shell config, Done
 [[ "$CONFIGURE_WSL_CONF" == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
 [[ "$SET_GIT_DEFAULTS"   == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
-[[ "$INSTALL_GITHUB_CLI" == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
-[[ "$INSTALL_KUBECTL"    == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
-[[ "$INSTALL_HELM"       == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
-[[ "$INSTALL_K9S"        == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
-[[ "$INSTALL_KUBECTX"    == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
-[[ "$INSTALL_KUBELOGIN"  == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
-[[ "$INSTALL_OPENTOFU"   == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
 [[ "$INSTALL_AZURE_CLI"  == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
 [[ "$INSTALL_MISE"       == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
 [[ "$INSTALL_1PASSWORD_CLI" == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
 [[ "$INSTALL_1PASSWORD_APP" == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
 [[ "$INSTALL_STARSHIP"   == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
-[[ "$INSTALL_ZOXIDE"      == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
 [[ "$INSTALL_BAT"         == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
-[[ "$INSTALL_EZA"         == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
 [[ "$INSTALL_DELTA"       == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
-[[ "$INSTALL_LAZYGIT"     == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
-[[ "$INSTALL_STERN"       == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
-[[ "$INSTALL_GLOW"        == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
-[[ "$INSTALL_YQ"          == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
-[[ "$INSTALL_SOPS"        == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
-[[ "$INSTALL_YAZI"        == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
 [[ "$INSTALL_ATUIN"       == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
 [[ "$INSTALL_OMZ"         == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
 [[ "$INSTALL_ZSH_PLUGINS" == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
@@ -2393,60 +2418,9 @@ if [[ "$SET_GIT_DEFAULTS" == "true" ]]; then
   ensure_git_config "core.autocrlf" "$GIT_AUTOCRLF"
   ensure_git_config "pull.rebase" "false"
   ensure_git_config "push.autoSetupRemote" "true"
-  ensure_git_safe_directory "$CODE_DIR"
   if [[ "$USE_WINDOWS_GCM" == "true" ]]; then
     ensure_git_credential_manager
   fi
-fi
-
-if [[ "$INSTALL_GITHUB_CLI" == "true" ]]; then
-  log "Installing GitHub CLI (gh)"
-  if ensure_command gh; then
-    echo "✓ gh already installed"
-  else
-    echo "→ Adding GitHub CLI official apt repo"
-    if [[ ! -f /usr/share/keyrings/githubcli-archive-keyring.gpg ]]; then
-      curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg \
-        | sudo dd of=/usr/share/keyrings/githubcli-archive-keyring.gpg
-      sudo chmod go+r /usr/share/keyrings/githubcli-archive-keyring.gpg
-    fi
-    if [[ ! -f /etc/apt/sources.list.d/github-cli.list ]]; then
-      echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" \
-        | sudo tee /etc/apt/sources.list.d/github-cli.list > /dev/null
-      sudo apt-get update -y
-    fi
-    sudo apt-get install -y gh
-  fi
-fi
-
-if [[ "$INSTALL_KUBECTL" == "true" ]]; then
-  log "Installing kubectl"
-  ensure_kubectl
-fi
-
-if [[ "$INSTALL_HELM" == "true" ]]; then
-  log "Installing helm"
-  ensure_helm
-fi
-
-if [[ "$INSTALL_K9S" == "true" ]]; then
-  log "Installing k9s"
-  ensure_k9s
-fi
-
-if [[ "$INSTALL_KUBECTX" == "true" ]]; then
-  log "Installing kubectx and kubens"
-  ensure_kubectx
-fi
-
-if [[ "$INSTALL_KUBELOGIN" == "true" ]]; then
-  log "Installing kubelogin"
-  ensure_kubelogin
-fi
-
-if [[ "$INSTALL_OPENTOFU" == "true" ]]; then
-  log "Installing OpenTofu"
-  ensure_opentofu
 fi
 
 if [[ "$INSTALL_AZURE_CLI" == "true" ]]; then
@@ -2455,8 +2429,9 @@ if [[ "$INSTALL_AZURE_CLI" == "true" ]]; then
 fi
 
 if [[ "$INSTALL_MISE" == "true" ]]; then
-  log "Installing mise (per-folder environment)"
+  log "Installing mise and the CLI tools it provides"
   ensure_mise
+  ensure_mise_tools
 fi
 
 if [[ "$INSTALL_1PASSWORD_CLI" == "true" ]]; then
@@ -2470,13 +2445,8 @@ if [[ "$INSTALL_1PASSWORD_APP" == "true" ]]; then
 fi
 
 if [[ "$INSTALL_STARSHIP" == "true" ]]; then
-  log "Installing starship"
-  ensure_starship
-fi
-
-if [[ "$INSTALL_ZOXIDE" == "true" ]]; then
-  log "Installing zoxide"
-  ensure_zoxide
+  log "Configuring starship"
+  configure_starship
 fi
 
 if [[ "$INSTALL_BAT" == "true" ]]; then
@@ -2484,49 +2454,14 @@ if [[ "$INSTALL_BAT" == "true" ]]; then
   ensure_bat
 fi
 
-if [[ "$INSTALL_EZA" == "true" ]]; then
-  log "Installing eza"
-  ensure_eza
-fi
-
 if [[ "$INSTALL_DELTA" == "true" ]]; then
-  log "Installing git-delta"
-  ensure_delta
-fi
-
-if [[ "$INSTALL_LAZYGIT" == "true" ]]; then
-  log "Installing lazygit"
-  ensure_lazygit
-fi
-
-if [[ "$INSTALL_STERN" == "true" ]]; then
-  log "Installing stern"
-  ensure_stern
-fi
-
-if [[ "$INSTALL_GLOW" == "true" ]]; then
-  log "Installing glow"
-  ensure_glow
-fi
-
-if [[ "$INSTALL_YQ" == "true" ]]; then
-  log "Installing yq"
-  ensure_yq
-fi
-
-if [[ "$INSTALL_SOPS" == "true" ]]; then
-  log "Installing sops"
-  ensure_sops
-fi
-
-if [[ "$INSTALL_YAZI" == "true" ]]; then
-  log "Installing yazi"
-  ensure_yazi
+  log "Configuring git-delta"
+  configure_delta
 fi
 
 if [[ "$INSTALL_ATUIN" == "true" ]]; then
-  log "Installing atuin"
-  ensure_atuin
+  log "Configuring atuin"
+  configure_atuin
 fi
 
 if [[ "$INSTALL_OMZ" == "true" ]]; then
@@ -2540,7 +2475,7 @@ if [[ "$INSTALL_ZSH_PLUGINS" == "true" ]]; then
 fi
 
 if [[ "$INSTALL_NODE" == "true" ]]; then
-  log "Installing fnm, Node.js and npm-global CLIs"
+  log "Installing Node.js (mise) and npm-global CLIs"
   ensure_node
 fi
 
@@ -2597,8 +2532,11 @@ log "Checking shell config (~/.config/devbox) and its loader in the rc files"
 ensure_devbox_shell_config
 
 if [[ "$ENSURE_SSH_KEY" == "true" ]]; then
-  log "Ensuring SSH key"
+  log "Ensuring SSH signing key and agent"
   ensure_ssh_key
+  if [[ "$ENSURE_SSH_AGENT" == "true" ]]; then
+    ensure_ssh_agent
+  fi
   if [[ "$SET_GIT_DEFAULTS" == "true" && "$GIT_SIGN_COMMITS" == "true" ]]; then
     ensure_git_signing
   fi
@@ -2606,15 +2544,13 @@ fi
 
 log "Done."
 echo "Next steps:"
-if [[ -f "${SSH_KEY_PATH}.pub" ]]; then
-  echo " 1. Add your SSH public key to GitHub → https://github.com/settings/keys"
+if [[ -f "${SSH_KEY_PATH}.pub" && "$SET_GIT_DEFAULTS" == "true" && "$GIT_SIGN_COMMITS" == "true" ]]; then
+  echo " 1. Add your SSH public key to GitHub as a *Signing key* (New SSH key → Key type:"
+  echo "    Signing Key) → https://github.com/settings/keys — git itself logs in over HTTPS."
   echo "    $(cat "${SSH_KEY_PATH}.pub")"
-  if [[ "$SET_GIT_DEFAULTS" == "true" && "$GIT_SIGN_COMMITS" == "true" ]]; then
-    echo "    Add it TWICE: once as an 'Authentication key' and once as a 'Signing key'"
-    echo "    (commits are SSH-signed; signing key is required for the Verified badge)."
-  fi
+  echo "    Commits are signed through the agent: load the key once per sign-in with: ssh-add"
 else
-  echo " 1. Generate an SSH key and add it to GitHub → https://github.com/settings/keys"
+  echo " 1. To sign commits, rerun this in a terminal: it creates an SSH key with a passphrase"
 fi
 echo " 2. Authenticate GitHub CLI: gh auth login"
 echo " 3. Clone repos into: $CODE_DIR"

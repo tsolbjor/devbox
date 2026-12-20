@@ -45,7 +45,7 @@ IGNORE_DOTNET="${IGNORE_DOTNET:-microsoft.powerapps.cli.tool}"   # pac — clien
 IGNORE_PATTERNS="${IGNORE_PATTERNS:-}"
 
 # Keep in step with setup-ubuntu.sh.
-FNM_DIR="${FNM_DIR:-$HOME/.local/share/fnm}"
+FNM_DIR="${FNM_DIR:-$HOME/.local/share/fnm}"   # where earlier setups put fnm
 NPM_GLOBAL_PREFIX="${NPM_GLOBAL_PREFIX:-$HOME/.local}"
 DOTNET_INSTALL_DIR="${DOTNET_INSTALL_DIR:-$HOME/.dotnet}"
 
@@ -61,18 +61,20 @@ done
 # =========================
 # IMPLEMENTATION
 # =========================
-# Audit the fnm default Node whatever shell this was launched from: the npm
-# extras check and the node pin both read it, and a non-interactive caller may
-# not have sourced the rc block that puts it on PATH.
-if [[ -x "$FNM_DIR/fnm" ]]; then
-  export FNM_DIR PATH="$FNM_DIR:$PATH"
-  eval "$("$FNM_DIR/fnm" env --shell bash)"
-fi
 # Likewise the .NET in DOTNET_INSTALL_DIR, ahead of any apt /usr/bin/dotnet, as
 # ~/.config/devbox/<shell>rc puts it: the CLI, tools and pin checks read that one.
 if [[ -x "$DOTNET_INSTALL_DIR/dotnet" ]]; then
   export DOTNET_ROOT="$DOTNET_INSTALL_DIR" PATH="$DOTNET_INSTALL_DIR:$PATH"
 fi
+# And mise's shims, which the generated rc puts first: the CLI tools come from
+# mise (ADR 0020), and every check below should see the copy a shell sees.
+MISE_SHIMS="${MISE_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/mise}/shims"
+MISE_TOOLS_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/mise/conf.d/devbox.toml"
+NODE_DEFAULT_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/mise/conf.d/node.toml"
+# mise's shims, as the generated rc puts them: Node (the default, read from $HOME —
+# the audit cds there before reading it) and the CLI tools, whatever shell this was
+# launched from.
+[[ -d "$MISE_SHIMS" ]] && export PATH="$MISE_SHIMS:$PATH"
 
 drift=0
 section() { printf '\n=== %s ===\n' "$1"; }
@@ -143,6 +145,70 @@ if [[ "$CHECK_CLIS" == "true" ]]; then
     fi
   done
   [[ $missing -eq 0 ]] && report_ok "All ${#EXPECTED_CMDS[@]} expected CLIs present."
+fi
+
+# ---------- CLI tools from mise ----------
+# The file is rendered by `setup-ubuntu.sh --render-mise`, so it is diffed, not
+# parsed. Each tool line ends in a comment naming its binaries, which the shadow
+# check uses: a copy earlier on PATH than mise's (one an older setup put in
+# /usr/local/bin, say) is what a script would run.
+if [[ "$CHECK_CLIS" == "true" ]]; then
+  section "CLI tools (mise)"
+  mise_expected="$(bash "$SETUP" --render-mise 2>/dev/null)"
+  mapfile -t mise_bins < <(sed -n 's/^"[^"]*" = "[^"]*"  # //p' <<<"$mise_expected" | tr ' ' '\n' | grep .)
+  if [[ ${#mise_bins[@]} -eq 0 ]]; then
+    report_ok "No CLI tools from mise enabled in setup-ubuntu.sh."
+  elif ! command -v mise >/dev/null 2>&1; then
+    report_drift "mise is not installed, and setup-ubuntu.sh installs ${#mise_bins[@]} CLI tools through it." \
+      "fix: bash setup-ubuntu.sh   (INSTALL_MISE=true)"
+  else
+    mise_ok=true
+    if [[ ! -f "$MISE_TOOLS_FILE" ]]; then
+      report_drift "$MISE_TOOLS_FILE missing — the CLI tools still come from the hand-written installers." "fix: bash setup-ubuntu.sh"
+      mise_ok=false
+    elif ! cmp -s <(printf '%s\n' "$mise_expected") "$MISE_TOOLS_FILE"; then
+      report_drift "$MISE_TOOLS_FILE differs from what setup-ubuntu.sh generates (edited, or setup changed since)." \
+        "see:  diff <(bash setup-ubuntu.sh --render-mise) $MISE_TOOLS_FILE" \
+        "fix:  bash setup-ubuntu.sh — it rewrites the file; your own tools go in ~/.config/mise/config.toml"
+      mise_ok=false
+    fi
+    if [[ -f "$MISE_TOOLS_FILE" ]]; then
+      mise_missing=$(cd "$HOME" && mise ls --missing --json 2>/dev/null \
+        | jq -r --arg f "$MISE_TOOLS_FILE" 'to_entries[] | select(any(.value[]; .source.path == $f)) | .key' | paste -sd' ' - || true)
+      if [[ -n "$mise_missing" ]]; then
+        report_drift "mise tools not installed: $mise_missing" "fix: bash setup-ubuntu.sh"
+        mise_ok=false
+      fi
+    fi
+    for bin in "${mise_bins[@]}"; do
+      got=$(command -v "$bin" 2>/dev/null || true)
+      [[ -z "$got" || "$got" == "$MISE_SHIMS/"* ]] && continue
+      want=$(cd "$HOME" && mise which "$bin" 2>/dev/null || true)
+      [[ -n "$want" && "$got" == "$want" ]] && continue
+      report_drift "$bin on PATH is $got, not mise's${want:+ ($want)}." \
+        "fix: bash setup-ubuntu.sh   (removes the copies earlier setups wrote; remove any other yourself)"
+      mise_ok=false
+    done
+    # The apt packages and sources earlier setups used for these tools, parsed out
+    # of setup's LEGACY_APT_TOOLS: once mise provides the tool, setup removes them.
+    while IFS='|' read -r pkg bin files; do
+      [[ -n "$pkg" ]] || continue
+      in_list "$bin" "${mise_bins[@]}" || continue
+      left=""
+      [[ "$(dpkg-query -W -f='${Status}' "$pkg" 2>/dev/null)" == "install ok installed" ]] && left="the apt package"
+      for f in $files; do [[ -e "$f" ]] && left="${left:+$left, }$f"; done
+      [[ -n "$left" ]] || continue
+      report_drift "$bin: $left still installed beside mise's" "fix: bash setup-ubuntu.sh   (purges the package, removes its apt source)"
+      mise_ok=false
+    done < <(sed -n '/^LEGACY_APT_TOOLS=(/,/^)/p' "$SETUP" | grep -oE '"[^"]+"' | tr -d '"')
+    [[ "$mise_ok" == "true" ]] && report_ok "${#mise_bins[@]} CLI tools from mise, as setup-ubuntu.sh lists them."
+    mise_outdated=$(cd "$HOME" && mise outdated --json 2>/dev/null \
+      | jq -r --arg f "$MISE_TOOLS_FILE" 'to_entries[] | select(.value.source.path == $f) | "\(.key) \(.value.current) → \(.value.latest)"' 2>/dev/null || true)
+    if [[ -n "$mise_outdated" ]]; then
+      while IFS= read -r line; do report_info "newer release: $line"; done <<<"$mise_outdated"
+      report_info "bash update-ubuntu.sh moves them (mise upgrade)."
+    fi
+  fi
 fi
 
 # ---------- T3 Code (WSL) ----------
@@ -309,6 +375,47 @@ if [[ "$CHECK_CONFIG" == "true" ]]; then
       if [[ "$helper" != "${gcm// /\\ }" && "$helper" != "!\"$gcm\"" ]]; then
         report_drift "git credential.helper is '${helper:-unset}', not the Windows Git Credential Manager." \
           "fix: bash setup-ubuntu.sh" "keep: set USE_WINDOWS_GCM=false in setup-ubuntu.sh"
+      fi
+    fi
+  fi
+
+  # Commit signing (ADR 0022): the key itself in user.signingkey (key::, so a dev
+  # container's forwarded agent can sign too), and an agent to sign through.
+  if command -v git >/dev/null 2>&1 && grep -qE '^GIT_SIGN_COMMITS="\$\{GIT_SIGN_COMMITS:-true\}"' "$SETUP"; then
+    ssh_key="${SSH_KEY_PATH:-$HOME/.ssh/id_ed25519}"   # setup-ubuntu.sh's default
+    if [[ ! -f "$ssh_key.pub" ]]; then
+      report_info "No SSH key at $ssh_key — commits are not signed. bash setup-ubuntu.sh in a terminal creates one (with a passphrase)."
+    else
+      want_sk="key::$(awk '{print $1" "$2}' "$ssh_key.pub")"
+      have_sk=$(git config --global --get user.signingkey 2>/dev/null || true)
+      if [[ "$have_sk" != "$want_sk" ]]; then
+        report_drift "git user.signingkey is '${have_sk:-unset}', not the key itself (key::…) — signing fails in a dev container, where that path does not exist" \
+          "fix: bash setup-ubuntu.sh"
+      fi
+      # The wrapper that finds the agent for programs that skip the rc (the T3 Code
+      # server and its agents), and the include file that points git at it.
+      for gen in ssh-sign gitconfig; do
+        if [[ "$(cat "$HOME/.config/devbox/$gen" 2>/dev/null)" != "$(bash "$SETUP" --render-$gen 2>/dev/null)" ]]; then
+          report_drift "~/.config/devbox/$gen missing or not what setup-ubuntu.sh generates — commits from tools started outside a shell (T3 Code) may fail to sign" \
+            "fix: bash setup-ubuntu.sh"
+        fi
+      done
+      if [[ $'\n'"$(git config --global --get-all include.path 2>/dev/null)"$'\n' != *$'\n'"$HOME/.config/devbox/gitconfig"$'\n'* ]]; then
+        report_drift "~/.gitconfig does not include ~/.config/devbox/gitconfig (git's signing wrapper)" "fix: bash setup-ubuntu.sh"
+      fi
+      if [[ "$(git config --global --get commit.gpgsign 2>/dev/null)" != "true" ]]; then
+        report_drift "git commit.gpgsign is not true — commits go out unsigned." "fix: bash setup-ubuntu.sh"
+      fi
+      agent_sock="${SSH_AUTH_SOCK:-${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/devbox-ssh-agent.socket}"
+      agent_keys=$(SSH_AUTH_SOCK="$agent_sock" ssh-add -L 2>/dev/null) && agent_rc=0 || agent_rc=$?
+      if (( agent_rc == 2 )); then
+        report_drift "No ssh-agent answers at $agent_sock — signed commits fail." \
+          "fix: bash setup-ubuntu.sh   (starts devbox-ssh-agent.service; needs systemd in WSL)"
+      elif ! grep -qF "$(awk '{print $2}' "$ssh_key.pub")" <<<"$agent_keys"; then
+        report_info "The signing key is not loaded in the agent: run ssh-add once per sign-in, or the next signed commit fails."
+      fi
+      if ssh-keygen -y -P "" -f "$ssh_key" >/dev/null 2>&1; then
+        report_info "$ssh_key has no passphrase — bash setup-ubuntu.sh offers to add one (or: ssh-keygen -p -f $ssh_key)."
       fi
     fi
   fi
@@ -543,50 +650,60 @@ if [[ "$CHECK_PINS" == "true" ]]; then
   fi
 
   want_kubectl=$(setup_pin KUBECTL_VERSION)
-  if [[ -n "$want_kubectl" ]] && command -v kubectl >/dev/null 2>&1; then
-    have=$(kubectl version --client 2>/dev/null | grep -oE 'v[0-9]+\.[0-9]+' | head -1)
+  # Only a kubectl inside the distro counts: on WSL, Rancher Desktop's Windows
+  # copy under /mnt/c is on PATH as well, and setup used to skip on it (B5).
+  kubectl_bin=$(type -aP kubectl 2>/dev/null | grep -v '^/mnt/' | head -1 || true)
+  if [[ -n "$want_kubectl" && -z "$kubectl_bin" ]]; then
+    if command -v kubectl >/dev/null 2>&1; then
+      report_drift "kubectl: only a Windows copy on PATH ($(command -v kubectl)), none in the distro" \
+        "fix: bash setup-ubuntu.sh   (installs the pinned ${want_kubectl} through mise)"
+    else
+      report_drift "kubectl not installed" "fix: bash setup-ubuntu.sh"
+    fi
+  elif [[ -n "$want_kubectl" ]]; then
+    have=$("$kubectl_bin" version --client 2>/dev/null | grep -oE 'v[0-9]+\.[0-9]+' | head -1)
     [[ "$have" == "$want_kubectl" ]] \
       && report_ok "kubectl ${want_kubectl} installed." \
-      || pin_drift "kubectl" "$want_kubectl" "${have:-unknown}"
-    # The apt source pins the minor the repo serves; upgrading the binary without
-    # it just reinstalls the old one on the next apt upgrade.
-    repo=$(grep -oE 'stable:/v[0-9]+\.[0-9]+' /etc/apt/sources.list.d/kubernetes.list 2>/dev/null | head -1 | sed 's|stable:/||')
-    if [[ -n "$repo" && "$repo" != "$want_kubectl" ]]; then
-      report_drift "kubectl apt repo still serves $repo (pin is $want_kubectl)" \
-        "fix: bash update-ubuntu.sh --pins"
-    fi
+      || report_drift "kubectl: pinned ${want_kubectl}, installed ${have:-unknown}" \
+           "fix:  bash setup-ubuntu.sh   (mise installs the pinned minor beside the old one)" \
+           "keep: change KUBECTL_VERSION in setup-ubuntu.sh"
   fi
 
   want_node=$(setup_pin NODE_MAJOR_VERSION)
   if [[ -n "$want_node" ]]; then
-    if [[ -x "$FNM_DIR/fnm" ]]; then
-      node_default=""
-      link=$(readlink "$FNM_DIR/aliases/default" 2>/dev/null) && node_default=$(basename "$(dirname "$link")")
-      have=${node_default#v}; have=${have%%.*}
+    if [[ -f "$NODE_DEFAULT_FILE" ]]; then
+      have=$(sed -n 's/^node = "\([^"]*\)".*/\1/p' "$NODE_DEFAULT_FILE" | head -1)
+      node_default=$(cd "$HOME" && node --version 2>/dev/null || true)
       [[ "$have" == "$want_node" ]] \
-        && report_ok "node ${want_node}.x is the fnm default ($node_default)." \
-        || pin_drift "node (fnm default)" "${want_node}.x" "${node_default:-unset}"
+        && report_ok "node ${want_node}.x is the default (${node_default:-not installed})." \
+        || pin_drift "node (default, $NODE_DEFAULT_FILE)" "${want_node}" "${have:-unset}"
     elif grep -q '^INSTALL_NODE="${INSTALL_NODE:-true}"' "$SETUP"; then
-      report_drift "fnm not installed — setup provides Node through it" "fix: bash setup-ubuntu.sh"
+      report_drift "No default Node ($NODE_DEFAULT_FILE missing) — setup provides Node through mise" "fix: bash setup-ubuntu.sh"
     fi
   fi
 fi
 
 # ---------- node toolchain ----------
-# Setup provides Node through fnm, with npm globals in one prefix shared by every
-# Node version. Anything else providing node — the apt package, NodeSource, nvm, a
-# root-owned global prefix from before — is either shadowed by fnm or shadowing it,
+# Setup provides Node through mise, with npm globals in one prefix shared by every
+# Node version. Anything else providing node — fnm, the apt package, NodeSource, nvm,
+# a root-owned global prefix from before — is either shadowed by mise or shadowing it,
 # and never updated either way. The `node` that wins PATH can look fine while an
 # off-pin copy sits behind it, reachable as `nodejs`, /usr/bin/node, or from any
 # shell that skipped the rc block, so each is checked on its own.
-if [[ "$CHECK_CONFIG" == "true" && -x "$FNM_DIR/fnm" ]]; then
-  section "Node toolchain (fnm)"
+if [[ "$CHECK_CONFIG" == "true" && -f "$NODE_DEFAULT_FILE" ]]; then
+  section "Node toolchain (mise)"
   node_clean=true
+
+  if [[ -d "$FNM_DIR" ]]; then
+    node_clean=false
+    report_drift "fnm and its Node versions are still in $FNM_DIR (unused: mise provides Node)" \
+      "fix: bash setup-ubuntu.sh   (removes it)" "or:  rm -rf $FNM_DIR"
+  fi
 
   apt_node=$(dpkg-query -W -f='${db:Status-Status} ${Version}' nodejs 2>/dev/null || true)
   if [[ "$apt_node" == installed\ * ]]; then
     node_clean=false
-    report_drift "apt nodejs ${apt_node#installed } installed alongside fnm" \
+    report_drift "apt nodejs ${apt_node#installed } installed alongside mise's Node" \
 "fix: bash setup-ubuntu.sh   (offers to migrate it; MIGRATE_LEGACY_NODE=yes to skip the prompt)" \
       "or:  sudo apt-get purge nodejs npm && sudo apt-get autoremove"
   fi
@@ -599,7 +716,7 @@ if [[ "$CHECK_CONFIG" == "true" && -x "$FNM_DIR/fnm" ]]; then
   for rc in "$HOME/.bashrc" "$HOME/.zshrc"; do
     if [[ -f "$rc" ]] && grep -q 'NVM_DIR' "$rc"; then
       node_clean=false
-      report_drift "$(basename "$rc") still loads nvm (slows startup; fnm supersedes it)" \
+      report_drift "$(basename "$rc") still loads nvm (slows startup; mise supersedes it)" \
 "fix: bash setup-ubuntu.sh   (offers to migrate it; MIGRATE_LEGACY_NODE=yes to skip the prompt)" \
         "or:  remove the NVM_DIR lines from $rc, then rm -rf ~/.nvm"
     fi
@@ -610,7 +727,7 @@ if [[ "$CHECK_CONFIG" == "true" && -x "$FNM_DIR/fnm" ]]; then
     if [[ -n "$leftovers" ]]; then
       node_clean=false
       report_drift "npm globals left in old root-owned prefix $dir: $leftovers" \
-"fix: bash setup-ubuntu.sh   (offers to reinstall them under fnm and remove these; MIGRATE_LEGACY_NODE=yes to skip the prompt)" \
+"fix: bash setup-ubuntu.sh   (offers to reinstall them under mise's Node and remove these; MIGRATE_LEGACY_NODE=yes to skip the prompt)" \
         "or:  sudo rm -rf $dir/<pkg> plus its link in ${dir%/lib/node_modules}/bin"
     fi
   done
@@ -627,13 +744,13 @@ if [[ "$CHECK_CONFIG" == "true" && -x "$FNM_DIR/fnm" ]]; then
   # `nodejs` / non-interactive shells may get a different one. Windows copies under
   # /mnt/ arrive via interop PATH and are ignored; usrmerge makes /bin and /usr/bin
   # one directory, so dedupe on the resolved path.
-  node_paths=$(type -ap node 2>/dev/null | grep -v '^/mnt/' | while read -r p; do readlink -f "$p"; done | awk '!seen[$0]++' || true)
+  node_paths=$(type -ap node 2>/dev/null | grep -v -e '^/mnt/' -e "^$MISE_SHIMS/" | while read -r p; do readlink -f "$p"; done | awk '!seen[$0]++' || true)
   if [[ $(grep -c . <<<"$node_paths") -gt 1 ]]; then
     node_clean=false
     report_warn "multiple node installs on PATH (first wins): $(paste -sd' ' <<<"$node_paths")"
   fi
 
-  [[ "$node_clean" == "true" ]] && report_ok "fnm is the only Node provider; npm globals in $NPM_GLOBAL_PREFIX."
+  [[ "$node_clean" == "true" ]] && report_ok "mise is the only Node provider; npm globals in $NPM_GLOBAL_PREFIX."
 fi
 
 # ---------- .NET toolchain ----------

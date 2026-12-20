@@ -322,6 +322,25 @@ if ($Config.CheckApps) {
     # Installed through a variable (Install-WingetPackage -Id $x), so the literal
     # scrape above cannot see them.
     foreach ($f in @($setup.Fonts) + @($setup.CloudCLIs) + @($setup.CliTools)) { if ($f) { [void]$expected.Add($f) } }
+    # A package setup installs only behind a $Config flag is expected only while
+    # the flag is on; otherwise turning one off (ADR 0021) would read as "missing".
+    # One-line `if ($Config.X) { Install-WingetPackage -Id "Y" }` gates are read
+    # from setup; ids installed inside an Ensure-* function are gated by its caller's flag.
+    $setupText = Get-Content $Config.SetupScript -Raw
+    # Id → the flag that switched it off, for the "keep" hint below.
+    $gatedOff = @{}
+    foreach ($m in [regex]::Matches($setupText, '(?m)^if \(\$Config\.(\w+)\)\s*\{\s*Install-WingetPackage -Id "([^"]+)"')) {
+      if (-not $setup[$m.Groups[1].Value]) { $gatedOff[$m.Groups[2].Value] = $m.Groups[1].Value }
+    }
+    $insideFunctions = @(
+      ,@("Schniz.fnm",        "InstallNode",          $setup.InstallNode)
+      ,@("jdx.mise",          "InstallMise",          $setup.InstallMise)
+      ,@("Starship.Starship", "Starship.Configure",   $setup.Starship.Configure)
+      ,@("junegunn.fzf",      "ConfigurePwshExtras",  $setup.ConfigurePwshExtras)
+      ,@("Git.Git",           "InstallGit",           $setup.InstallGit)
+    )
+    foreach ($g in $insideFunctions) { if (-not $g[2]) { $gatedOff[$g[0]] = $g[1] } }
+    foreach ($id in $gatedOff.Keys) { [void]$expected.Remove($id) }
     # Setup installs the Nerd Font from its release zip, so winget never lists it;
     # "Managed config" checks the font face instead.
     if ($setup.WezTermConfig.FontDownloadUrl) { [void]$expected.Remove($setup.WezTermConfig.FontPackageId) }
@@ -351,6 +370,13 @@ if ($Config.CheckApps) {
       )
     }
     foreach ($id in $extra) {
+      if ($gatedOff.ContainsKey($id)) {
+        Report-Drift "Extra (setup has it switched off): $id" @(
+          "remove:  winget uninstall --id $id",
+          "keep:    set `$Config.$($gatedOff[$id]) = `$true in setup-windows.ps1"
+        )
+        continue
+      }
       Report-Drift "Extra (installed, not in setup): $id" @(
         "remove:  winget uninstall --id $id",
         "adopt:   add `"$id`" to a `$Config array (Fonts/CloudCLIs/CliTools) or an Install-WingetPackage -Id line in setup-windows.ps1",
@@ -514,7 +540,9 @@ if ($Config.CheckNpmGlobals -and $setup.InstallNode) {
 }
 
 # ---------- npm globals ----------
-if ($Config.CheckNpmGlobals) {
+# Only while setup provides host Node (InstallNode, off by default since ADR 0021):
+# otherwise setup's globals are not expected, and a host Node someone keeps is theirs.
+if ($Config.CheckNpmGlobals -and $setup.InstallNode) {
   Write-Section "npm -g globals"
   if (-not (Test-Command "npm")) {
     Report-Warn "npm not on PATH — skipping npm global drift."
@@ -747,10 +775,17 @@ if ($Config.CheckConfigFiles) {
   )
   foreach ($p in $profiles) {
     $content = if (Test-Path $p.Path) { Get-Content $p.Path -Raw } else { "" }
-    if ($setup.Starship.Configure -and $content -notmatch 'starship init') {
+    $starshipManaged = $content -match '(?m)^# --- devbox: starship'
+    if ($setup.Starship.Configure -and $content -notmatch 'starship(\.exe)?[''"]?\s+init') {
       Report-Drift "$($p.Name) profile missing Starship init." @("fix: .\setup-windows.ps1")
+    } elseif ($setup.Starship.Configure -and -not $starshipManaged -and
+              $content -match '(?m)^[ \t]*Invoke-Expression \(&starship init powershell\)[ \t]*\r?$') {
+      Report-Drift "$($p.Name) profile has the unguarded Starship line; every new shell errors if starship goes missing." @(
+        "fix: .\setup-windows.ps1 (swaps it for a guarded block in place)"
+      )
     }
     $blocks = @(
+      @{ Enabled = $setup.Starship.Configure -and $starshipManaged; Marker = "starship"; Label = "Starship"; Func = "Ensure-StarshipPowerShell" }
       @{ Enabled = $setup.ConfigurePwshExtras; Marker = "PSReadLine predictions"; Label = "PSReadLine/PSFzf"; Func = "Ensure-PowerShellExperience" }
       @{ Enabled = $setup.ShowCwdInTabTitle;   Marker = "tab title";              Label = "tab-title";        Func = "Ensure-ShellTabTitle" }
       @{ Enabled = $setup.InstallNode;         Marker = "fnm";                    Label = "fnm";              Func = "Ensure-Node" }
