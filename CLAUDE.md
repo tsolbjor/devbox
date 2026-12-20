@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this repo is
 
-Idempotent setup scripts for a Windows + WSL2 development environment; the Ubuntu scripts also run on native Ubuntu. There are no build steps — the scripts *are* the product. CI (`.github/workflows/ci.yml`) lints them (shellcheck, PSScriptAnalyzer with `.github/PSScriptAnalyzerSettings.psd1`), checks every `.ps1` loads under Windows PowerShell 5.1, and runs `setup-ubuntu.sh` twice in a blank `ubuntu:24.04` container followed by the audit, once per `DEVBOX_ENV` (`native`, and `wsl` forced): the rerun must print no `→` line and the audit must find no drift — plus `.github/ci/rc-migration-test.sh`, which migrates legacy-shaped rc files (`fixtures/legacy.*`) and compares them with `fixtures/expected.*`. Reproduce that job locally with the `docker run` line in `.github/ci/ubuntu-idempotency.sh`.
+Idempotent setup scripts for a Windows + WSL2 development environment; the Ubuntu scripts also run on native Ubuntu. There are no build steps — the scripts *are* the product. CI (`.github/workflows/ci.yml`) lints them (shellcheck, PSScriptAnalyzer with `.github/PSScriptAnalyzerSettings.psd1`), checks every `.ps1` loads under Windows PowerShell 5.1, and runs `setup-ubuntu.sh` twice in a blank `ubuntu:24.04` container followed by the audit, then `update-ubuntu.sh` and the audit again, once per `DEVBOX_ENV` (`native`, and `wsl` forced): the rerun must print no `→` line, the update must finish without a failed step, and neither audit may find drift — plus `.github/ci/check-pins.sh`, which fails once a version pin is out of support on endoflife.date (and checks the Windows Node pin mirrors the Ubuntu one), plus `.github/ci/rc-migration-test.sh`, which migrates legacy-shaped rc files (`fixtures/legacy.*`) and compares them with `fixtures/expected.*`. It also runs weekly on a schedule, because almost everything resolves `latest` and breaks with upstream releases rather than commits. Reproduce the container job locally with the `docker run` line in `.github/ci/ubuntu-idempotency.sh`.
 
 ## Scripts
 
@@ -26,7 +26,7 @@ The audit scripts derive their "expected" state by parsing the setup scripts —
 
 ## Version pins
 
-Three pins in `setup-ubuntu.sh` track upstream support windows and go stale silently — nothing in the scripts warns when one ages out, so check them whenever you review the stack:
+Three pins in `setup-ubuntu.sh` track upstream support windows. Nothing in the scripts warns when one ages out; CI's `check-pins.sh` does (fails at end of life, warns 90 days ahead, notes when a newer LTS exists), so act on its annotations and check them whenever you review the stack:
 
 | Pin | Reviewed | Upstream |
 |---|---|---|

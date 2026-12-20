@@ -123,7 +123,17 @@ These block or shape other items. All five were decided on 2026-12-20, each with
   into a dot-sourced `common.ps1`; bootstrap stays standalone because it runs as
   `irm | iex`. After D2 ([ADR 0021](../adr/0021-windows-host-is-terminal-gui-and-azure-clis.md))
   the user half no longer carries Node, fnm or the npm prefix, so it is much smaller.
-- [ ] **A4. Run CI on a schedule, and run the update script in it.** Still open:
+- [x] **A4. Run CI on a schedule, and run the update script in it.** Done 2026-12-20:
+  - A weekly `schedule:` trigger.
+  - The container job runs `update-ubuntu.sh` after the audit, then the audit again.
+  - A `pins` job runs `.github/ci/check-pins.sh` against endoflife.date. It fails at
+    end of life, warns 90 days ahead, and notes when a newer LTS exists. It also checks
+    that the Windows Node pin mirrors the Ubuntu one.
+
+  On its first run it noted that Node 26 has been the active LTS since 2026-10-20, so
+  the `24` default is in maintenance; it is patched until 2028-04-30.
+
+  Original finding:
   `ci.yml` triggers only on push, pull request and dispatch. Almost everything resolves
   `latest`, so breakage comes from upstream changes, not commits.
   - Add a weekly `schedule:` trigger.
