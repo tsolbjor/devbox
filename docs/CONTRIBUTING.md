@@ -21,6 +21,8 @@ Before building the container, set your identity in `.devcontainer/devcontainer.
 
 **Fail loudly, skip gracefully.** Hard prerequisites (missing winget, unset `GIT_NAME`) should throw/exit immediately with a clear message. Optional steps that can't run yet (Rancher Desktop not launched, git not in PATH) should warn and continue.
 
+**A new tool clears the bar first.** Someone uses it weekly. It updates itself, or apt, winget or mise covers its updates. It needs no special audit code. It is off by default if only some people use it. See [ADR 0024](adr/0024-bar-for-adding-a-tool.md).
+
 ## Conventions
 
 ### Bash (`setup-ubuntu.sh`)
