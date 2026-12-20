@@ -147,7 +147,9 @@ These block or shape other items. All five were decided on 2026-12-20, each with
 
 ### High
 
-- [ ] **B4. `update-ubuntu.sh` stops at the first failing step.** `run_step`
+- [x] **B4. `update-ubuntu.sh` stops at the first failing step.** Done 2026-12-20:
+  `run_step` records the failure in `FAILED_STEPS` and carries on. The run lists the
+  failed steps and exits 1 at the end. `run_step`
   (`update-ubuntu.sh:127-138`) runs `( set -e; "$fn" )` and then `exit 1`. One flaky
   GitHub lookup skips the rest of the refresh. Each step already runs in its own
   subshell, so continuing is safe. Fix it inside `run_step`: record the failure, carry

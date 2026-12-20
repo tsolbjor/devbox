@@ -117,8 +117,11 @@ done
 
 CURRENT_STEP=0
 TOTAL_STEPS=0
+FAILED_STEPS=()
 
-# Run a step; on failure, report and suggest the matching --skip flag.
+# Run a step; on failure, report it, suggest the matching --skip flag, and carry
+# on with the next step. The run exits non-zero at the end if any step failed,
+# so one flaky GitHub lookup no longer skips the rest of the refresh.
 # The step runs in a subshell started *outside* any condition, so set -e and
 # pipefail stay in force inside it. Called as `if ! "$fn"` instead, bash would
 # suspend set -e for the whole function: a failed sudo or `curl | sudo tar`
@@ -133,8 +136,9 @@ run_step() {
   set -e
   if (( rc != 0 )); then
     echo "⚠ '$label' failed. Re-run with $skip_flag to skip this step."
-    exit 1
+    FAILED_STEPS+=("$label")
   fi
+  return 0
 }
 
 log() {
@@ -998,3 +1002,9 @@ TOTAL_STEPS=1  # always: Done
 [[ "$UPDATE_PIPX"        == "true" ]] && run_step "Upgrading pipx tools"          --skip-pipx         update_pipx
 
 log "Done."
+
+if (( ${#FAILED_STEPS[@]} > 0 )); then
+  echo "⚠ ${#FAILED_STEPS[@]} step(s) failed:"
+  printf '  - %s\n' "${FAILED_STEPS[@]}"
+  exit 1
+fi
