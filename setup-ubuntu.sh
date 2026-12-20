@@ -991,8 +991,21 @@ ensure_node() {
   # Node stopped bundling corepack in 25. Repos that pin pnpm or yarn through
   # package.json's packageManager still expect it, so it is a global like ncu.
   # Not enabled: `corepack enable` is the repo owner's choice, as before.
+  # The corepack package also ships pnpm/pnpx/yarn/yarnpkg shims, and npm refuses
+  # (EEXIST) to replace another global's bin — a pnpm installed with
+  # `npm install -g pnpm` — so that case warns and skips rather than overwriting
+  # the user's own package manager or failing the run.
+  local corepack_conflicts="" bin target
+  for bin in pnpm pnpx yarn yarnpkg; do
+    [[ -e "$NPM_GLOBAL_PREFIX/bin/$bin" || -L "$NPM_GLOBAL_PREFIX/bin/$bin" ]] || continue
+    target=$(readlink "$NPM_GLOBAL_PREFIX/bin/$bin" 2>/dev/null || true)
+    [[ "$target" == *node_modules/corepack/* ]] || corepack_conflicts+=" $bin"
+  done
   if npm_global_installed corepack; then
     echo "✓ corepack already installed"
+  elif [[ -n "$corepack_conflicts" ]]; then
+    echo "⚠ corepack skipped: another npm global already provides${corepack_conflicts} in $NPM_GLOBAL_PREFIX/bin"
+    echo "  to use corepack instead: npm uninstall -g pnpm (or yarn), then rerun setup"
   else
     echo "→ Installing corepack (no longer bundled with Node 25+)"
     npm install -g corepack
