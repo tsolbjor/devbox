@@ -582,13 +582,21 @@ function Ensure-WindowsOptionalFeatureEnabled {
   param(
     [Parameter(Mandatory=$true)][string]$FeatureName
   )
-  $feature = Get-WindowsOptionalFeature -Online -FeatureName $FeatureName
-  if ($feature.State -eq "Enabled") {
+  # Not Get-/Enable-WindowsOptionalFeature: under elevated pwsh 7 the Dism
+  # module can fail with "Class not registered" (it loads Windows PowerShell's
+  # DISM API COM classes). CIM reads the state on either PowerShell, and
+  # dism.exe changes it. InstallState 1 = Enabled.
+  $feature = Get-CimInstance Win32_OptionalFeature -Filter "Name='$FeatureName'"
+  if ($feature -and $feature.InstallState -eq 1) {
     Write-Host "✓ Feature enabled: $FeatureName" -ForegroundColor Green
     return $false
   }
   Write-Host "→ Enabling feature: $FeatureName" -ForegroundColor Cyan
-  Enable-WindowsOptionalFeature -Online -FeatureName $FeatureName -NoRestart | Out-Null
+  dism.exe /Online /Enable-Feature /FeatureName:$FeatureName /All /NoRestart | Out-Null
+  # 3010 = enabled, restart required.
+  if ($LASTEXITCODE -ne 0 -and $LASTEXITCODE -ne 3010) {
+    throw "dism.exe /Enable-Feature $FeatureName failed (exit $LASTEXITCODE)"
+  }
   return $true
 }
 
@@ -1297,7 +1305,10 @@ function Ensure-RancherDesktopDefaults {
   $changed = @()
   foreach ($w in $want) {
     $cur = Get-RegistryValue $w.Key $w.Name
-    if ($null -ne $cur -and ($w.OnlyIfMissing -or "$cur" -eq "$($w.Value)")) { continue }
+    # ContainsKey, not $w.OnlyIfMissing: strict mode throws on a missing key read
+    # as a property, and only the first entry carries it.
+    $onlyIfMissing = $w.ContainsKey('OnlyIfMissing') -and $w.OnlyIfMissing
+    if ($null -ne $cur -and ($onlyIfMissing -or "$cur" -eq "$($w.Value)")) { continue }
     if (-not (Test-Path $w.Key)) { New-Item -Path $w.Key -Force | Out-Null }
     New-ItemProperty -Path $w.Key -Name $w.Name -PropertyType $w.Type -Value $w.Value -Force | Out-Null
     $changed += "$($w.Label)=$($w.Value)"
