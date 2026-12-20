@@ -75,7 +75,7 @@ docker run --rm -v "$PWD:/src:ro" ubuntu:24.04 bash /src/.github/ci/ubuntu-idemp
 
 The Windows script has no end-to-end CI (winget, WSL and Rancher Desktop don't run on a hosted runner). Run it on a clean machine, then again — the second run should produce only `✓` lines. Save `.ps1` files as UTF-8 with a BOM (`bootstrap-windows.ps1`: pure ASCII) — see [CLAUDE.md](../CLAUDE.md) and [ADR 0012](adr/0012-powershell-utf8-bom.md).
 
-For the Windows script, the Rancher Desktop function requires that app to have been launched at least once before its settings file exists. WezTerm needs no prior launch — the script writes a managed `~/.wezterm.lua` directly.
+For the Windows script, the Rancher Desktop function requires that app to have been launched at least once before its settings file exists.
 
 ## Submitting changes
 

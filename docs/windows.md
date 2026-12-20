@@ -67,24 +67,24 @@ setup then print a ⚠ and carry on.
 
 | Category | What gets set up |
 |---|---|
-| Apps | WezTerm, PowerShell 7, VS Code, Git, Rancher Desktop, PowerToys, 1Password, 7-Zip |
+| Apps | PowerShell 7, VS Code, Git, Rancher Desktop, PowerToys, 1Password, 7-Zip |
 | Language toolchains | **None by default** — Node, .NET, Aspire and Functions Core Tools live in WSL, where the code builds ([ADR 0021](adr/0021-windows-host-is-terminal-gui-and-azure-clis.md)). To build on the host anyway, set `InstallNode` (Node via fnm), `InstallAspire` or `InstallAzureFunctionsCoreTools` to `$true`. Turning one off never uninstalls it: the audit lists an existing install as an extra, with the uninstall command |
 | CLI tools | ripgrep, bat, fd, jq, yq, sops, git-delta, lazygit, glow, yazi, micro, GitHub CLI, 1Password CLI (`op`) — the same basics `setup-ubuntu.sh` installs, so pwsh matches the WSL shell |
 | Agentic CLIs | Claude Code (native install, self-updating), Codex (winget), OpenCode (`opencode` — no winget package, so setup downloads the native build into `~/.opencode\bin` and checks it against the npm registry's sha512; `update-windows.ps1` refreshes it), T3 Code desktop app (winget; a T3 CLI service that would lock its `~/.t3` is removed — for code in WSL select the distro under Settings → Sharing & access, see [ubuntu.md](ubuntu.md#t3-code-on-wsl)) |
-| Fonts | JetBrains Mono Nerd Font (from its release zip; Cascadia Code ships with Windows) |
+| Fonts | JetBrains Mono Nerd Font (from its release zip; Cascadia Code ships with Windows). Starship's icons need it; setup makes it Windows Terminal's font (below) |
 | Cloud CLIs | Azure CLI (extensions in one shared `AZURE_EXTENSION_DIR`), Azure Developer CLI (`azd`, signing in through az), kubelogin (Entra auth for AKS), k9s, kubectx, kubens, stern — add AWS CLI / Google Cloud SDK via `CloudCLIs`. kubectl and helm come with Rancher Desktop |
 | Per-folder env | mise, activated in the PS5 and PS7 profiles: a client's `KUBECONFIG` and `AZURE_CONFIG_DIR` per folder (below) |
 | VS Code | Remote WSL, Dev Containers, Docker extensions |
 | WSL | Ubuntu distro; `.wslconfig` merged key by key (your own lines are kept): 75% of RAM, every logical CPU, 8 GB swap, mirrored networking, `autoMemoryReclaim=dropcache` |
 | Rancher Desktop | moby engine (Docker-compatible). Kubernetes starts **off** on a fresh install (a "defaults" deployment profile under `HKCU\Software\Policies\Rancher Desktop\Defaults`); after that it is yours to toggle — Preferences → Kubernetes, or `rdctl set --kubernetes.enabled=true` — and setup leaves it alone unless `RancherDesktopConfig.kubernetesEnabled` is set. Its memory and CPUs are the WSL VM's, set in `.wslconfig` |
-| WezTerm | JetBrains Mono Nerd Font, One Half Dark scheme, bar cursor, bell off; opens Ubuntu by default; local panes run pwsh (not cmd); Ctrl+Shift+1/2 switch pwsh (D:\code) / Ubuntu; Ctrl+Shift+3 opens a dev-layout tab (Claude Code \| yazi / shell) in the current directory; Ctrl+Shift+Alt+arrows split in any direction, inheriting the pane's shell and directory |
+| Windows Terminal | Ships with Windows 11, so nothing is installed. Merged key by key into its `settings.json` (everything else is kept, the previous file is saved as `settings.json.devbox.bak`): Ubuntu as the default profile, and for every profile the JetBrains Mono Nerd Font at 12pt, One Half Dark, bar cursor, bell off, 30 000 lines of scrollback. Applied once Windows Terminal has been launched; change or `$null` the keys in `$Config.WindowsTerminal` |
 | PowerShell prompt | Starship (nerd-font-symbols preset) for PS5 and PS7, in a guarded `devbox: starship` profile block (a missing starship never breaks the shell) |
 | PowerShell UX | fzf + PSFzf (Ctrl+T / Ctrl+R), PSReadLine predictive IntelliSense (ListView) |
 | Package caches | npm + NuGet caches relocated onto the `D:` Dev Drive (per-user env vars) |
 | System | Long path support, OpenSSH Agent, Windows `sudo` (enabled when off), Defender exclusion for every registered WSL distro's vhdx folder and Rancher Desktop's data |
 | Git | identity (auto-detected from the Entra user unless already set), autocrlf, defaultBranch, pull.rebase, push.autoSetupRemote, delta as the diff pager |
 
-Keyboard shortcuts and how-tos for WezTerm, Starship and the CLI tools are in the
+Keyboard shortcuts and how-tos for Windows Terminal, Starship and the CLI tools are in the
 [terminal cheatsheet](cheatsheet.md).
 
 ## A kubeconfig and az login per folder
@@ -127,8 +127,7 @@ Each script has a `PARAMETERS` section at the very top — edit values there bef
 running. No changes to the implementation section are needed for common adjustments.
 
 **`setup-windows.ps1`** — remove entries from `Fonts`, `CloudCLIs`, or
-`VSCodeExtensions`; change the `Starship.Preset` or the `WezTermConfig`
-appearance/`PwshStartDir`; override `WslConfig` memory/CPU/swap values explicitly
+`VSCodeExtensions`; change the `Starship.Preset` or the `WindowsTerminal` keys; override `WslConfig` memory/CPU/swap values explicitly
 instead of auto-detecting (a `$null` swap or `autoMemoryReclaim` leaves that key as
 it is in `.wslconfig`); toggle `DevDrivePackageCaches` (or repoint `Root`) to
 control npm/NuGet cache relocation.

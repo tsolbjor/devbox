@@ -3,7 +3,7 @@
 Automated, idempotent setup scripts for a Windows + WSL2 development environment.
 The Ubuntu scripts also run on a standalone (native) Ubuntu machine.
 
-> 📄 **New here?** See the [**terminal cheatsheet**](docs/cheatsheet.md) for WezTerm, Starship,
+> 📄 **New here?** See the [**terminal cheatsheet**](docs/cheatsheet.md) for Windows Terminal, Starship,
 > and CLI-addon keyboard shortcuts and how-tos.
 
 ## Quick Start

@@ -43,3 +43,4 @@ Work that is planned but not yet decided or built belongs in [../plans/](../plan
 | [0023](0023-windows-terminal-default-wezterm-optional.md) | Windows Terminal is the default terminal on Windows; WezTerm is optional | Accepted (not yet implemented) | 2026-12-20 |
 | [0024](0024-bar-for-adding-a-tool.md) | A tool must clear a bar before it goes into devbox | Accepted | 2026-12-20 |
 | [0025](0025-kubectl-follows-its-pin-through-mise.md) | kubectl follows its pin through mise; a setup rerun moves it (supersedes the kubectl point of 0011) | Accepted | 2026-12-20 |
+| [0026](0026-remove-wezterm.md) | Remove WezTerm; configure Windows Terminal by merging keys into its settings.json (supersedes the WezTerm point of 0023) | Accepted | 2026-12-20 |

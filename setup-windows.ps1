@@ -4,8 +4,7 @@
 
 $Config = @{
   # Apps
-  InstallWezTerm         = $true
-  InstallPowerShell7     = $true   # pwsh — used by the WezTerm launcher + Starship pwsh profile
+  InstallPowerShell7     = $true   # pwsh — gets the Starship / PSReadLine / mise profile blocks
   InstallVSCode          = $true
   InstallRancherDesktop  = $true
   InstallGit             = $true
@@ -108,10 +107,27 @@ $Config = @{
   )
 
   # Fonts (winget IDs). The Nerd Font is installed from its release zip, not winget
-  # (see WezTermConfig.FontDownloadUrl). Cascadia Code has no winget package.
+  # (see NerdFont below). Cascadia Code has no winget package.
   Fonts = @(
     "NERD-Fonts.JetBrainsMono"
   )
+
+  # The Nerd Font the Starship preset's glyphs need. Installed from its release
+  # zip rather than winget. Select it in your terminal's font settings (Windows
+  # Terminal: Settings → Defaults → Appearance → Font face).
+  NerdFont = @{
+    PackageId      = "NERD-Fonts.JetBrainsMono"
+    DownloadUrl    = "https://github.com/ryanoasis/nerd-fonts/releases/download/v3.4.0/JetBrainsMono.zip"
+    ArchiveFilter  = "JetBrainsMonoNerdFontMono-*.ttf"
+    # Family names Nerd Fonts v3 may register the Mono variant under on Windows;
+    # "JetBrainsMono NFM" is the usual one.
+    FaceCandidates = @(
+      "JetBrainsMono NFM",
+      "JetBrainsMono Nerd Font Mono",
+      "JetBrainsMono Nerd Font",
+      "JetBrainsMono NF"
+    )
+  }
 
   # Cloud and Kubernetes CLIs (remove any you don't need; add Amazon.AWSCLI /
   # Google.CloudSDK if multi-cloud). Azd provisions and deploys an Aspire AppHost;
@@ -138,41 +154,26 @@ $Config = @{
                                  # folder's AZURE_CONFIG_DIR instead of keeping a login of its own
   }
 
-  # WezTerm appearance — written to a managed ~/.wezterm.lua (overwritten on rerun)
-  WezTermConfig = @{
-    Configure          = $true
-    FontPackageId      = "NERD-Fonts.JetBrainsMono"
-    FontDownloadUrl    = "https://github.com/ryanoasis/nerd-fonts/releases/download/v3.4.0/JetBrainsMono.zip"
-    FontArchiveFilter  = "JetBrainsMonoNerdFontMono-*.ttf"
-    FontFace           = "JetBrainsMono NFM"   # the family name Nerd Fonts v3 registers the Mono variant under on Windows
-    FontFaceCandidates = @(
-      "JetBrainsMono Nerd Font Mono",
-      "JetBrainsMono NFM",
-      "JetBrainsMono Nerd Font",
-      "JetBrainsMono NF"
-    )
-    FontSize           = 12
-    ColorScheme        = "OneHalfDark"   # built-in WezTerm scheme (matches the old One Half Dark)
-    CursorStyle        = "SteadyBar"     # "SteadyBar", "BlinkingBar", "SteadyBlock", "SteadyUnderline", ...
-    AudibleBell        = "Disabled"      # "Disabled" or "SystemBeep"
-    ScrollbackLines    = 30000
-    TabTitleShowCwd    = $true   # tab titles show the pane's current directory, not the program name
-    TabMaxWidth        = 28      # tab title width before truncation (WezTerm default is 16)
-    # Quick shell-switching: the (+) tab-bar dropdown lists these, and Ctrl+Shift+1/2
-    # spawn pwsh / Ubuntu directly. Ctrl+Shift+L opens the launcher menu.
-    # Splits are Ctrl+Shift+Alt+<arrow> and inherit the pane's domain and cwd.
-    PwshStartDir       = "D:\code"       # pwsh (Ctrl+Shift+1) opens here
-    # Dev layout (Ctrl+Shift+3): a new tab in the current pane's shell and directory,
-    # agent on the left, file manager top right, plain shell bottom right.
-    DevLayoutAgent     = "claude"
-    DevLayoutFiles     = "yazi"
+  # Windows Terminal — ships with Windows 11; nothing is installed. These keys are
+  # merged one by one into its settings.json (every other setting is kept), and
+  # only once it has been launched and written that file. $null leaves a key as
+  # it is. ADR 0026.
+  WindowsTerminal = @{
+    Configure         = $true
+    DefaultProfileWsl = $true            # new tabs open the UbuntuDistroName profile (defaultProfile)
+    # profiles.defaults, so every profile gets them:
+    FontFace          = $null            # $null = the first registered NerdFont.FaceCandidates face
+    FontSize          = 12
+    ColorScheme       = "One Half Dark"  # one of Windows Terminal's built-in schemes
+    CursorShape       = "bar"            # bar | vintage | underscore | filledBox | emptyBox | doubleUnderscore
+    BellStyle         = "none"           # none | audible | visual | window | taskbar | all
+    HistorySize       = 30000            # scrollback lines
   }
 
   # WSL / Ubuntu
   EnsureWSL              = $true
   WslDefaultVersion      = 2
   UbuntuDistroName       = "Ubuntu"   # e.g. "Ubuntu", "Ubuntu-22.04", "Ubuntu-24.04"
-  SetWslAsDefaultInWezTerm = $true    # WezTerm opens the WSL distro by default (WSL:<distro> domain)
 
   # WSL VM settings, merged key by key into ~/.wslconfig on the Windows side: keys
   # not listed here, and lines you added yourself, are kept. A $null value leaves
@@ -416,41 +417,6 @@ function Get-InstalledFontFamilies {
   return $fontFamilies | Select-Object -Unique
 }
 
-function Resolve-InstalledFontFace {
-  param(
-    [Parameter(Mandatory=$true)][string]$PreferredFontFace
-  )
-
-  $installedFonts = Get-InstalledFontFamilies
-  if ($installedFonts.Count -eq 0) {
-    return $PreferredFontFace
-  }
-
-  $candidates = @(
-    $PreferredFontFace,
-    "JetBrainsMono Nerd Font Mono",
-    "JetBrainsMono Nerd Font Propo",
-    "JetBrainsMono NFM",
-    "JetBrainsMono NFP",
-    "JetBrainsMono NF",
-    "CaskaydiaCove Nerd Font",
-    "CaskaydiaMono Nerd Font",
-    "Cascadia Code"
-  ) | Select-Object -Unique
-
-  foreach ($candidate in $candidates) {
-    if ($installedFonts -contains $candidate) {
-      if ($candidate -ne $PreferredFontFace) {
-        Write-Warning "Font '$PreferredFontFace' is not installed. Using '$candidate' instead."
-      }
-      return $candidate
-    }
-  }
-
-  Write-Warning "None of the preferred fonts were found. Leaving font face as '$PreferredFontFace'."
-  return $PreferredFontFace
-}
-
 function Ensure-FontPackageRegistered {
   param(
     [Parameter(Mandatory=$true)][string]$PackageId,
@@ -656,7 +622,7 @@ function Ensure-WSL {
   This is a multi-pass setup on a fresh machine:
     PASS 1 (done)  Enabled WSL features / started distro install.
     -> REBOOT NOW, then rerun this script (PASS 2).
-    PASS 2         Finishes distro install + WezTerm / Rancher / Defender config.
+    PASS 2         Finishes distro install + Rancher / Defender config.
                    (App config steps warn-and-skip until each app has launched once.)
     THEN           Launch Ubuntu once to create your UNIX user, then inside WSL run:
                      bash setup-ubuntu.sh
@@ -943,193 +909,120 @@ if ($env:PSModulePath -split [IO.Path]::PathSeparator |
   }
 }
 
-function Ensure-WezTermConfig {
+# settings.json of every Windows Terminal install that has written one: the Store
+# package, Preview, and the unpackaged (winget/zip) build. Shared with the audit,
+# which copies it.
+function Get-WindowsTerminalSettingsPaths {
+  @(
+    (Join-Path $env:LOCALAPPDATA "Packages\Microsoft.WindowsTerminal_8wekyb3d8bbwe\LocalState\settings.json"),
+    (Join-Path $env:LOCALAPPDATA "Packages\Microsoft.WindowsTerminalPreview_8wekyb3d8bbwe\LocalState\settings.json"),
+    (Join-Path $env:LOCALAPPDATA "Microsoft\Windows Terminal\settings.json")
+  ) | Where-Object { Test-Path $_ }
+}
+
+# Sets $Obj.<a>.<b>... = $Value, creating the objects on the way. Returns $true
+# when it changed something. Strict mode throws on reading a missing property of
+# a PSCustomObject, hence PSObject.Properties throughout.
+function Set-JsonPathValue {
+  param($Obj, [string[]]$Path, $Value)
+  $node = $Obj
+  for ($i = 0; $i -lt $Path.Count - 1; $i++) {
+    $p = $node.PSObject.Properties[$Path[$i]]
+    if (-not $p -or $null -eq $p.Value) {
+      $node | Add-Member -NotePropertyName $Path[$i] -NotePropertyValue ([PSCustomObject]@{}) -Force
+      $p = $node.PSObject.Properties[$Path[$i]]
+    }
+    $node = $p.Value
+  }
+  $leaf = $node.PSObject.Properties[$Path[-1]]
+  if ($leaf -and "$($leaf.Value)" -ceq "$Value") { return $false }
+  # In place when the key exists: Add-Member -Force would move it to the end.
+  if ($leaf) { $leaf.Value = $Value }
+  else { $node | Add-Member -NotePropertyName $Path[-1] -NotePropertyValue $Value }
+  return $true
+}
+
+# Windows Terminal ships with Windows 11, so this installs nothing: it merges the
+# keys in $Config.WindowsTerminal into settings.json the way the Rancher Desktop
+# settings are merged, keeping everything else. ADR 0026.
+function Ensure-WindowsTerminalSettings {
   param(
     [Parameter(Mandatory=$true)]$WtConfig,
-    [string]$WslDistro = "Ubuntu",   # WSL distro used by the Ubuntu launcher entry / Ctrl+Shift+2
-    [bool]$MakeWslDefault = $true,    # open the WSL distro by default
-    [bool]$UsePwsh = $true            # local-domain panes run pwsh instead of WezTerm's cmd.exe default
+    [Parameter(Mandatory=$true)][string]$WslDistro,
+    $NerdFont
   )
 
-  $resolvedFontFace = Resolve-InstalledFontFace -PreferredFontFace $WtConfig.FontFace
-
-  # Nerd Font fallback list: resolved face first, then the configured candidates
-  $faces = @($resolvedFontFace) + $WtConfig.FontFaceCandidates | Select-Object -Unique
-  $fontList = ($faces | ForEach-Object { "'" + $_ + "'" }) -join ", "
-
-  $domainLine = if ($MakeWslDefault) {
-    "config.default_domain = 'WSL:$WslDistro'"
-  } else {
-    "-- config.default_domain left unset (opens the local Windows shell)"
+  $paths = @(Get-WindowsTerminalSettingsPaths)
+  if (-not $paths) {
+    Write-Warning "Windows Terminal settings.json not found. Launch Windows Terminal once to create it, then rerun."
+    return
   }
 
-  # Lua string literals need backslashes doubled (D:\code -> D:\\code)
-  $pwshDirLua = $WtConfig.PwshStartDir -replace '\\', '\\'
-
-  # Tab titles. Literal here-string: the Lua below contains $ and \ that must survive verbatim.
-  # WezTerm's local-domain default on Windows is %COMSPEC%, i.e. cmd.exe — so a
-  # pane split off a pwsh pane would come up in cmd unless default_prog says
-  # otherwise. Only set when setup actually installs pwsh: pointing default_prog
-  # at a missing binary would break the local domain outright.
-  $defaultProgLine = if ($UsePwsh) {
-    "config.default_prog = { 'pwsh.exe' }"
-  } else {
-    "-- config.default_prog left unset (local panes use %COMSPEC%, normally cmd.exe)"
+  $fontFace = $WtConfig.FontFace
+  if (-not $fontFace -and $NerdFont) {
+    $installed = @(Get-InstalledFontFamilies)
+    $fontFace = $NerdFont.FaceCandidates | Where-Object { $installed -contains $_ } | Select-Object -First 1
+    if (-not $fontFace) { Write-Warning "No Nerd Font face registered ($($NerdFont.FaceCandidates -join ', ')); leaving the Windows Terminal font alone." }
   }
 
-  $tabTitleLua = "-- Tab titles left at the WezTerm default (the program/shell title)."
-  if ($WtConfig.TabTitleShowCwd) {
-    $tabTitleLua = @'
--- Tab titles show the active pane's current directory instead of the program
--- name. Both Windows and WSL panes report their cwd as OSC 7, from the managed
--- Invoke-Starship-PreCommand block setup-windows.ps1 writes and the .bashrc/.zshrc
--- block setup-ubuntu.sh installs. A Windows path on a WSL pane is wsl.exe's own
--- cwd, not the shell's, so it is ignored and the pane title is used instead.
-local function pane_dir(pane)
-  local cwd = pane.current_working_dir
-  if not cwd then return nil end
-  local path
-  if type(cwd) == 'string' then
-    path = (cwd:gsub('^file://[^/]*', ''))   -- older WezTerm: a file:// URL string
-  else
-    path = cwd.file_path or cwd.path         -- newer WezTerm: a Url object
-  end
-  if not path or path == '' then return nil end
-  local domain = pane.domain_name or 'local'
-  if domain ~= 'local' and path:match('^/?%a:') then return nil end
-  path = path:gsub('\\', '/'):gsub('/+', '/'):gsub('(.)/+$', '%1')
-  return path:match('[^/]+$') or path
-end
+  $defaults = @(
+    @{ Path = @("font", "face"); Value = $fontFace }
+    @{ Path = @("font", "size"); Value = $WtConfig.FontSize }
+    @{ Path = @("colorScheme");  Value = $WtConfig.ColorScheme }
+    @{ Path = @("cursorShape");  Value = $WtConfig.CursorShape }
+    @{ Path = @("bellStyle");    Value = $WtConfig.BellStyle }
+    @{ Path = @("historySize");  Value = $WtConfig.HistorySize }
+  ) | Where-Object { $null -ne $_.Value }
 
-wezterm.on('format-tab-title', function(tab, tabs, panes, config, hover, max_width)
-  local pane = tab.active_pane
-  local domain = pane.domain_name or 'local'
-  local title = pane_dir(pane) or pane.title
-  if domain ~= 'local' then
-    title = domain:gsub('^WSL:', '') .. ': ' .. title   -- keep Ubuntu tabs distinct from Windows ones
-  end
-  return wezterm.truncate_right(' ' .. (tab.tab_index + 1) .. ': ' .. title .. ' ', max_width)
-end)
-'@
-  }
+  foreach ($path in $paths) {
+    $raw = [IO.File]::ReadAllText($path)
+    try {
+      $settings = $raw | ConvertFrom-Json
+    } catch {
+      # Windows PowerShell 5.1's parser rejects the // comments Windows Terminal's
+      # generated file can carry; pwsh 7 reads them.
+      Write-Warning "Could not parse $path ($($_.Exception.Message)). Run setup under pwsh 7, or remove its comments."
+      continue
+    }
 
-  # Typed into ordinary shells rather than run as the pane's program, so quitting
-  # claude or yazi leaves its shell open instead of closing the pane. The command
-  # strings land inside Lua single quotes, hence the escaping.
-  $agentLua = $WtConfig.DevLayoutAgent -replace '\\', '\\' -replace "'", "\'"
-  $filesLua = $WtConfig.DevLayoutFiles -replace '\\', '\\' -replace "'", "\'"
-  $devLayoutLua = @"
--- Dev layout (Ctrl+Shift+3): a new tab in the current pane's domain and
--- directory, split into the agent (left), a file manager (top right) and a
--- plain shell (bottom right).
-local function layout_cwd(pane)
-  local cwd = pane:get_current_working_dir()
-  if not cwd then return nil end
-  local path = type(cwd) == 'string' and (cwd:gsub('^file://[^/]*', '')) or cwd.file_path
-  if not path or path == '' then return nil end
-  if pane:get_domain_name() == 'local' then
-    return (path:gsub('^/(%a:)', '%1'))         -- /D:/code -> D:/code
-  end
-  if path:match('^/?%a:') then return nil end    -- wsl.exe's own cwd, not the shell's
-  return path
-end
+    $changed = @()
+    $profilesProp = $settings.PSObject.Properties["profiles"]
+    if ($profilesProp -and $profilesProp.Value -is [array]) {
+      Write-Warning "$path uses the old profiles-array format; skipping its profile defaults."
+    } else {
+      foreach ($d in $defaults) {
+        if (Set-JsonPathValue -Obj $settings -Path (@("profiles", "defaults") + $d.Path) -Value $d.Value) {
+          $changed += "$($d.Path -join '.')=$($d.Value)"
+        }
+      }
+    }
 
-local function dev_layout(window, pane)
-  local cwd = layout_cwd(pane)
-  local _, agent = window:mux_window():spawn_tab { domain = { DomainName = pane:get_domain_name() }, cwd = cwd }
-  local files = agent:split { direction = 'Right', size = 0.5, cwd = cwd }
-  files:split { direction = 'Bottom', size = 0.35, cwd = cwd }
-  agent:send_text('$agentLua\r')
-  files:send_text('$filesLua\r')
-  agent:activate()
-end
-"@
+    if ($WtConfig.DefaultProfileWsl) {
+      # Windows Terminal generates a profile per WSL distro and writes it into
+      # profiles.list; match it by name, as its GUID is derived, not fixed.
+      $list = @()
+      $profilesNow = $settings.PSObject.Properties["profiles"]
+      if ($profilesNow -and $profilesNow.Value.PSObject.Properties["list"]) { $list = @($profilesNow.Value.list) }
+      $wslProfile = $list | Where-Object {
+        $_.PSObject.Properties["name"] -and $_.name -eq $WslDistro -and
+        -not ($_.PSObject.Properties["hidden"] -and $_.hidden)
+      } | Select-Object -First 1
+      if (-not $wslProfile) {
+        Write-Warning "No visible '$WslDistro' profile in $path yet (Windows Terminal adds it once the distro exists). Rerun to make it the default."
+      } elseif (Set-JsonPathValue -Obj $settings -Path @("defaultProfile") -Value $wslProfile.guid) {
+        $changed += "defaultProfile=$WslDistro"
+      }
+    }
 
-  $lua = @"
--- Managed by devbox setup-windows.ps1 — edits here are overwritten on rerun.
--- To customise permanently, change the WezTermConfig block in setup-windows.ps1.
-local wezterm = require 'wezterm'
-local act = wezterm.action
-local config = wezterm.config_builder()
-
-$domainLine
-config.font = wezterm.font_with_fallback({ $fontList })
-config.font_size = $($WtConfig.FontSize)
-config.color_scheme = '$($WtConfig.ColorScheme)'
-config.default_cursor_style = '$($WtConfig.CursorStyle)'
-config.audible_bell = '$($WtConfig.AudibleBell)'
-config.scrollback_lines = $($WtConfig.ScrollbackLines)
-config.hide_tab_bar_if_only_one_tab = true
-config.warn_about_missing_glyphs = false
-config.tab_max_width = $($WtConfig.TabMaxWidth)
-
-$defaultProgLine
-
-$tabTitleLua
-
-$devLayoutLua
-
--- On launch, open two tabs: Ubuntu (default WSL domain) + a Windows pwsh tab.
--- Swap window:spawn_tab for a split pane by replacing it with the SplitPane action.
-wezterm.on('gui-startup', function(cmd)
-  local _, _, window = wezterm.mux.spawn_window(cmd or {})
-  window:spawn_tab({
-    args = { 'pwsh.exe' },
-    cwd = '$pwshDirLua',
-    domain = { DomainName = 'local' },
-  })
-end)
-
--- Quick shell-switching. These appear in the (+) tab-bar dropdown / launcher,
--- and Ctrl+Shift+1/2 spawn them directly. Ctrl+Shift+L opens the launcher.
--- No cmd entry: default_prog above makes pwsh the local shell, and cmd is still
--- one `cmd` away inside it.
-config.launch_menu = {
-  { label = 'pwsh',   args = { 'pwsh.exe' }, cwd = '$pwshDirLua', domain = { DomainName = 'local' } },
-  { label = 'Ubuntu', domain = { DomainName = 'WSL:$WslDistro' } },
-}
-
-config.keys = {
-  -- Shell switching
-  { key = '1', mods = 'CTRL|SHIFT', action = act.SpawnCommandInNewTab { args = { 'pwsh.exe' }, cwd = '$pwshDirLua', domain = { DomainName = 'local' } } },
-  { key = '2', mods = 'CTRL|SHIFT', action = act.SpawnTab { DomainName = 'WSL:$WslDistro' } },
-  { key = 'l', mods = 'CTRL|SHIFT', action = act.ShowLauncher },
-  { key = '3', mods = 'CTRL|SHIFT', action = wezterm.action_callback(dev_layout) },
-
-  -- Splits: Ctrl+Shift+Alt+<arrow>, in every direction. SplitPane takes a
-  -- direction, unlike the legacy SplitHorizontal/SplitVertical actions that can
-  -- only ever split right and down. The new pane inherits the current pane's
-  -- domain and cwd, so one binding covers a pwsh pane and a WSL pane alike —
-  -- no `wezterm cli split-pane --cwd ...` from either side.
-  { key = 'LeftArrow',  mods = 'CTRL|SHIFT|ALT', action = act.SplitPane { direction = 'Left' } },
-  { key = 'RightArrow', mods = 'CTRL|SHIFT|ALT', action = act.SplitPane { direction = 'Right' } },
-  { key = 'UpArrow',    mods = 'CTRL|SHIFT|ALT', action = act.SplitPane { direction = 'Up' } },
-  { key = 'DownArrow',  mods = 'CTRL|SHIFT|ALT', action = act.SplitPane { direction = 'Down' } },
-  -- Kept for muscle memory: split right / split down.
-  { key = 'd', mods = 'CTRL|SHIFT', action = act.SplitPane { direction = 'Right' } },
-  { key = 'e', mods = 'CTRL|SHIFT', action = act.SplitPane { direction = 'Down' } },
-
-  -- Ctrl+Shift+<arrow> moves between panes, Z zooms one to fill the tab
-  { key = 'LeftArrow',  mods = 'CTRL|SHIFT', action = act.ActivatePaneDirection 'Left' },
-  { key = 'RightArrow', mods = 'CTRL|SHIFT', action = act.ActivatePaneDirection 'Right' },
-  { key = 'UpArrow',    mods = 'CTRL|SHIFT', action = act.ActivatePaneDirection 'Up' },
-  { key = 'DownArrow',  mods = 'CTRL|SHIFT', action = act.ActivatePaneDirection 'Down' },
-  { key = 'z', mods = 'CTRL|SHIFT', action = act.TogglePaneZoomState },
-}
-
-return config
-"@
-
-  $path = Join-Path $env:USERPROFILE ".wezterm.lua"
-  $desiredText = (($lua -replace "`r`n", "`n").TrimEnd()) + "`n"
-  $current = if (Test-Path $path) { ((Get-Content $path -Raw) -replace "`r`n", "`n") } else { "" }
-
-  if ($current -ne $desiredText) {
-    Write-Host "→ Writing WezTerm config: $path" -ForegroundColor Cyan
-    Set-Content -Path $path -Value $desiredText -Encoding UTF8 -NoNewline
-    Write-Host "✓ WezTerm configured (font: $resolvedFontFace, scheme: $($WtConfig.ColorScheme))." -ForegroundColor Green
-  } else {
-    Write-Host "✓ WezTerm config already matches desired settings." -ForegroundColor Green
+    if ($changed) {
+      Write-Host "→ Updating Windows Terminal settings ($($changed -join ', ')): $path" -ForegroundColor Cyan
+      # Rewriting the file drops any comments in it, so keep the previous copy.
+      [IO.File]::WriteAllText("$path.devbox.bak", $raw, [Text.UTF8Encoding]::new($false))
+      [IO.File]::WriteAllText($path, ($settings | ConvertTo-Json -Depth 64), [Text.UTF8Encoding]::new($false))
+      Write-Host "✓ Windows Terminal configured (it reloads settings.json by itself)." -ForegroundColor Green
+    } else {
+      Write-Host "✓ Windows Terminal settings already match: $path" -ForegroundColor Green
+    }
   }
 }
 
@@ -1148,9 +1041,8 @@ function Invoke-Starship-PreCommand {
     $leaf = Split-Path -Leaf $loc.Path
     if ($leaf) { $Host.UI.RawUI.WindowTitle = $leaf }
   } catch { }   # hosts with no console (ISE, redirected output) can't set a title
-  # OSC 7 reports the cwd itself, which is what WezTerm inherits when a pane is
-  # split. Without it WezTerm falls back to inspecting the shell's process, which
-  # it cannot do reliably for pwsh, and a new pane opens in the wrong directory.
+  # OSC 7 reports the cwd itself, for terminals that open a new tab or pane in
+  # the current pane's directory; they cannot reliably read it from a pwsh process.
   # The bash/zsh counterpart is __devbox_term_cwd in setup-ubuntu.sh.
   try {
     if ($loc.Provider.Name -eq 'FileSystem') {
@@ -1419,7 +1311,7 @@ function Ensure-RancherDesktopConfig {
 #
 # Unlike everything else here this install is per-user, not machine-wide: it
 # follows the profile of whoever this elevated script runs as, the same as the
-# ~/.wezterm.lua and profile blocks written further down.
+# profile blocks written further down.
 function Ensure-ClaudeCode {
   # Migrate machines set up before this switch. Two claude.exe on one PATH means
   # the winner is whichever directory comes first, and only the native one can
@@ -2059,7 +1951,7 @@ Ensure-Winget
 $totalSteps = 4  # always: detect resources, install apps, configure WSL, apply system settings
 if ($Config.Fonts.Count -gt 0)    { $totalSteps++ }
 if ($Config.CloudCLIs.Count -gt 0) { $totalSteps++ }
-if ($Config.WezTermConfig.Configure) { $totalSteps++ }
+if ($Config.WindowsTerminal.Configure) { $totalSteps++ }
 if ($Config.Starship.Configure)   { $totalSteps++ }
 if ($Config.ConfigurePwshExtras)  { $totalSteps++ }
 if ($Config.ShowCwdInTabTitle)    { $totalSteps++ }
@@ -2082,7 +1974,6 @@ Show-Progress "Installing apps"
 # cache on C:, and the first pass on a fresh machine exits for the WSL reboot
 # before it reaches the system settings at the end.
 if ($Config.DevDrivePackageCaches.Configure) { Ensure-DevDrivePackageCaches -Spec $Config.DevDrivePackageCaches }
-if ($Config.InstallWezTerm)         { Install-WingetPackage -Id "wez.wezterm" }
 if ($Config.InstallPowerShell7)     { Install-WingetPackage -Id "Microsoft.PowerShell" }
 if ($Config.InstallVSCode)          { Install-WingetPackage -Id "Microsoft.VisualStudioCode" }
 if ($Config.InstallRancherDesktop)  { Install-WingetPackage -Id "SUSE.RancherDesktop" }
@@ -2109,17 +2000,13 @@ if ($Config.InstallT3Code)          { Install-WingetPackage -Id "T3Tools.T3Code"
 if ($Config.Fonts.Count -gt 0) {
   Show-Progress "Installing fonts"
   foreach ($font in $Config.Fonts) {
-    if (
-      $Config.WezTermConfig.Configure -and
-      $font -eq $Config.WezTermConfig.FontPackageId -and
-      $Config.WezTermConfig.FontFaceCandidates.Count -gt 0 -and
-      $Config.WezTermConfig.FontDownloadUrl
-    ) {
+    $nf = $Config.NerdFont
+    if ($nf -and $font -eq $nf.PackageId -and $nf.DownloadUrl -and $nf.FaceCandidates.Count -gt 0) {
       Install-NerdFontArchive `
         -PackageId $font `
-        -DownloadUrl $Config.WezTermConfig.FontDownloadUrl `
-        -FontFaces $Config.WezTermConfig.FontFaceCandidates `
-        -ArchiveFilter $Config.WezTermConfig.FontArchiveFilter | Out-Null
+        -DownloadUrl $nf.DownloadUrl `
+        -FontFaces $nf.FaceCandidates `
+        -ArchiveFilter $nf.ArchiveFilter | Out-Null
       continue
     }
 
@@ -2139,12 +2026,11 @@ if ($Config.EnsureWSL) {
 }
 Ensure-WSLConfigFile -WslConfig $Config.WslConfig
 
-if ($Config.WezTermConfig.Configure) {
-  Show-Progress "Configuring WezTerm"
-  Ensure-WezTermConfig -WtConfig $Config.WezTermConfig `
-    -WslDistro $Config.UbuntuDistroName `
-    -MakeWslDefault $Config.SetWslAsDefaultInWezTerm `
-    -UsePwsh $Config.InstallPowerShell7
+# After WSL: the default profile is the distro's, which exists only once it is installed.
+if ($Config.WindowsTerminal.Configure) {
+  Show-Progress "Configuring Windows Terminal"
+  Ensure-WindowsTerminalSettings -WtConfig $Config.WindowsTerminal `
+    -WslDistro $Config.UbuntuDistroName -NerdFont $Config.NerdFont
 }
 
 if ($Config.Starship.Configure) {
