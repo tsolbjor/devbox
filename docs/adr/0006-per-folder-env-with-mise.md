@@ -31,7 +31,8 @@ code root.
   warns and the audit reports the wrong order.
 - **Shared Azure state:** `AZURE_EXTENSION_DIR` points at one extension dir (rc line on
   Ubuntu, user env var on Windows), or az keeps extensions per config dir. azd is set
-  to `auth.useAzCliAuth true`, so it uses the folder's az login.
+  to `auth.useAzCliAuth true`, so it uses the folder's az login. On Ubuntu azcopy does
+  the same through `AZCOPY_AUTO_LOGIN_TYPE=AZCLI` in the rc.
 
 ## Alternatives considered
 

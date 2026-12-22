@@ -1101,6 +1101,14 @@ export AZURE_EXTENSION_DIR="${AZURE_EXTENSION_DIR:-$HOME/.azure/cliextensions}"
 AZURE
   fi
 
+  if [[ "$INSTALL_AZURE_CLI" == "true" && "$INSTALL_AZCOPY" == "true" ]]; then
+    cat <<'AZCOPY'
+
+# azcopy signs in with az's login, so it follows the folder's AZURE_CONFIG_DIR too.
+export AZCOPY_AUTO_LOGIN_TYPE="${AZCOPY_AUTO_LOGIN_TYPE:-AZCLI}"
+AZCOPY
+  fi
+
   if [[ "$shell" == "zsh" ]]; then
     render_devbox_zsh_body
   else

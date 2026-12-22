@@ -93,7 +93,7 @@ Commits and tags are then SSH-signed with `~/.ssh/id_ed25519`
 | Kubernetes | kubectl, helm, k9s, kubectx, kubens, stern, kubelogin (Entra auth for AKS); a kubeconfig per folder via mise (below) |
 | Where tools come from | apt for the base, mise for the single-binary CLIs (kubectl at the pinned minor, helm, OpenTofu, gh, eza, kubelogin, azcopy, kubectx/kubens, k9s, stern, starship, zoxide, delta, lazygit, glow, yq, sops, yazi, atuin — listed in the generated `~/.config/mise/conf.d/devbox.toml`, downloads verified against the aqua registry's checksums and attestations; azcopy isn't in that registry and comes from its GitHub releases). Your own global mise tools go in `~/.config/mise/config.toml` |
 | Per-folder env | mise (`mise.toml` `[env]`, the devbox convention, same as pwsh); direnv for repos that ship their own `.envrc` |
-| Azure | Azure CLI (Microsoft's apt repo, extensions in one shared `AZURE_EXTENSION_DIR`), `azd` signing in through az; an az login per folder via mise (below); `azcopy` for bulk copies to and from Azure Storage |
+| Azure | Azure CLI (Microsoft's apt repo, extensions in one shared `AZURE_EXTENSION_DIR`), `azd` signing in through az; an az login per folder via mise (below); `azcopy` for bulk copies to and from Azure Storage, signing in through az (`AZCOPY_AUTO_LOGIN_TYPE=AZCLI`) |
 | Containers | verifies docker answers — on WSL, that Rancher Desktop's docker is wired in |
 | Git | user config (on WSL auto-detected from Windows), defaults, SSH commit signing (opt-in), on WSL HTTPS auth via the Windows Git Credential Manager |
 | SSH | only with `GIT_SIGN_COMMITS=true` (off by default): an ed25519 key with a passphrase that **signs** commits — git logs in over HTTPS, not SSH. Setup creates it only in a terminal; git signs through the session's agent. See [Signing commits](#signing-commits) |
@@ -111,7 +111,8 @@ pick a client's cluster and Azure tenant:
 - `KUBECONFIG` — kubectl, k9s, helm, stern and kubectx all use the folder's cluster
 - `AZURE_CONFIG_DIR` — az uses the folder's own login, tenant and default
   subscription. So do kubelogin's `azurecli` mode, `AzureCliCredential` in apps you
-  start from that shell, and azd, which setup points at az's login.
+  start from that shell, and azd and azcopy, which setup points at
+  az's login.
 
 Put the `mise.toml` in the folder *above* a client's repos. One file covers all of
 them, and no credentials path lands in a repo. `new-client` writes and trusts it in
