@@ -59,6 +59,7 @@ INSTALL_KUBELOGIN="${INSTALL_KUBELOGIN:-true}"    # Entra ID credential plugin �
 INSTALL_OPENTOFU="${INSTALL_OPENTOFU:-true}"      # `tofu` — Terraform-compatible IaC
 INSTALL_AZURE_CLI="${INSTALL_AZURE_CLI:-true}"    # `az`, from Microsoft's apt repo. Extensions go to one shared
                                                   # AZURE_EXTENSION_DIR, so a per-folder AZURE_CONFIG_DIR keeps them
+INSTALL_AZCOPY="${INSTALL_AZCOPY:-true}"          # `azcopy` — bulk copy to and from Azure Storage
 INSTALL_MISE="${INSTALL_MISE:-true}"              # per-folder environment: a trusted mise.toml's [env] — e.g. a
                                                   # client's KUBECONFIG and AZURE_CONFIG_DIR, see docs/ubuntu.md.
                                                   # Also installs the CLI tools below (k9s, stern, starship,
@@ -542,7 +543,8 @@ ensure_mise() {
 # own mise.toml can pin another kubectl, tofu or helm for its cluster.
 # Backends are aqua: the registry recipe names the checksums, signatures and
 # attestations mise verifies on download, where the hand-written installers this
-# replaces verified nothing. Every tool is named in full rather than by mise's
+# replaces verified nothing. azcopy has no aqua recipe, so it comes from its GitHub
+# releases through the github: backend. Every tool is named in full rather than by mise's
 # short name, which can mean another project: mise's `kubelogin` is int128's OIDC
 # plugin, not Azure's Entra one that AKS kubeconfigs exec.
 # Each entry: flag | tool | version | binaries it provides (for the audit's shadow check).
@@ -552,6 +554,7 @@ MISE_TOOL_SPECS=(
   "INSTALL_OPENTOFU|aqua:opentofu/opentofu|latest|tofu"
   "INSTALL_GITHUB_CLI|aqua:cli/cli|latest|gh"
   "INSTALL_KUBELOGIN|aqua:Azure/kubelogin|latest|kubelogin"
+  "INSTALL_AZCOPY|github:Azure/azure-storage-azcopy|latest|azcopy"
   "INSTALL_KUBECTX|aqua:ahmetb/kubectx|latest|kubectx"
   "INSTALL_KUBECTX|aqua:ahmetb/kubectx/kubens|latest|kubens"
   "INSTALL_K9S|aqua:derailed/k9s|latest|k9s"
