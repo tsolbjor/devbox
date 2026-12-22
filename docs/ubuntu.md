@@ -87,7 +87,7 @@ Commits and tags are then SSH-signed with `~/.ssh/id_ed25519`
 | Shell UX | 200 000-line history for bash and zsh (flushed per command), inline suggestions in a readable colour, PSReadLine-style accept keys (`→` at the end of the line, `Ctrl+Space`, `Ctrl+→`, `Tab`), `Ctrl+R` history picker |
 | Dev tools | git, build-essential, ripgrep, fd, bat, eza, jq, yq, sops, wget, zip, git-delta, lazygit, glow, yazi, micro, GitHub CLI, 1Password CLI (`op`; native only — on WSL `op` is the Windows `op.exe`, see below), Node.js via mise (a repo's `.nvmrc` / `.node-version` picks its version) |
 | Desktop apps | 1Password (native Ubuntu only — on WSL the Windows app is the one to use; `INSTALL_1PASSWORD_APP=true` forces it) |
-| Agentic CLIs | Claude Code (native install, self-updating), Codex (npm global), OpenCode (`opencode`, its own installer into `~/.opencode/bin` with a `~/.local/bin` shim; `update-ubuntu.sh` reinstalls when a newer release is out), T3 Code (`t3`, native Ubuntu only — its own installer; `update-ubuntu.sh` runs `t3 update`. On WSL the Windows desktop app runs its own server in the distro, see [below](#t3-code-on-wsl)) |
+| Agentic CLIs | Claude Code (native install, self-updating), Codex (npm global), OpenCode (`opencode`, its own installer into `~/.opencode/bin` with a `~/.local/bin` launcher that [hides its free models](#opencodes-free-models); `update-ubuntu.sh` reinstalls when a newer release is out), T3 Code (`t3`, native Ubuntu only — its own installer; `update-ubuntu.sh` runs `t3 update`. On WSL the Windows desktop app runs its own server in the distro, see [below](#t3-code-on-wsl)) |
 | Languages | .NET SDK (10 LTS, newest feature band, in `~/.dotnet` — Ubuntu's apt feed stops at 1xx), Aspire CLI, `dotnet outdated` (NuGet's `ncu`), Python (venv/pip/pipx/uv) |
 | Azure | Azure Developer CLI (`azd`) — provisions and deploys an Aspire AppHost |
 | Kubernetes | kubectl, helm, k9s, kubectx, kubens, stern, kubelogin (Entra auth for AKS); a kubeconfig per folder via mise (below) |
@@ -178,6 +178,18 @@ launcher that opens the URL (or a local file) in Microsoft Edge on Windows. It
 only does this on WSL, and leaves a `BROWSER` you exported earlier alone (VS Code's
 terminal sets its own). `BROWSER_USE_WINDOWS_EDGE=false` turns it off and removes
 the launcher.
+
+## OpenCode's free models
+
+OpenCode offers free hosted models without signing in. Setup turns them off:
+`~/.local/bin/opencode` is a small launcher that sets
+`OPENCODE_DISABLE_FREE_MODELS=1`, so the terminal, the background service and the
+servers T3 Code starts all get it. Until you connect a provider (`/connect`), the
+model list is therefore empty. Servers already running keep their old list: run
+`opencode service restart`, and restart T3 Code.
+
+Set `OPENCODE_FREE_MODELS=true` to keep them, or start one server with
+`OPENCODE_DISABLE_FREE_MODELS=0 opencode --standalone`.
 
 ## T3 Code on WSL
 

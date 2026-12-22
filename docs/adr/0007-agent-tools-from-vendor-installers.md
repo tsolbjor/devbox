@@ -26,11 +26,14 @@ These three don't fit winget, apt or npm well:
   platforms. `Ensure-ClaudeCode` removes an earlier winget copy, and the Windows audit
   reports one as superseded. No update step: it updates itself.
 - **OpenCode, on Ubuntu only:** the upstream installer with `--no-modify-path` into
-  upstream's own `~/.opencode/bin`, plus a `~/.local/bin` shim, so OpenCode's updater and
+  upstream's own `~/.opencode/bin`, plus a `~/.local/bin` launcher, so OpenCode's updater and
   a manual install replace the same file. `update_opencode` reruns it when opencode.ai
   reports a newer version. Windows doesn't install it: the code lives in WSL
   ([ADR 0009](0009-windows-host.md)), and the Windows install needed a hand-written
   downloader kept in both setup and update. An existing `~\.opencode` is left alone.
+- **OpenCode's free models are off** (`OPENCODE_FREE_MODELS=false`): the launcher sets
+  `OPENCODE_DISABLE_FREE_MODELS=1`. OpenCode reads it in the server process, and the
+  launcher is what the terminal, the auto-started service and T3 Code all run.
 - **T3 Code:**
   - Windows: the desktop app (winget `T3Tools.T3Code`) is the only install.
     `Remove-T3CliService` uninstalls a CLI service whose scheduled task holds `~/.t3`
@@ -50,6 +53,11 @@ These three don't fit winget, apt or npm well:
 - **OpenCode from npm, allowing its script:** a trust decision the scripts don't make.
   **From mise:** possible, but it would still need the vendor updater, so nothing is
   gained. **The bash installer through Git Bash on Windows:** a dependency, and no check.
+- **OpenCode's free models off by a shell export:** T3's server reads no rc file.
+  **By `opencode service set env`:** only the shared service reads it, not the plain
+  `opencode serve` T3 starts. **By a policy in `opencode.jsonc`:** reaches every server,
+  but not free models offered by a signed-in Console account, and it means merging into
+  a file that is the user's.
 - **T3: pair the app with a CLI server in WSL (`t3 pair`):** undocumented for WSL, needs
   a service, port and token, and would contend for the distro's `~/.t3`.
 

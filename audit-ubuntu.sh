@@ -224,7 +224,7 @@ if [[ "$CHECK_CONFIG" == "true" ]]; then
         "fix: bash setup-ubuntu.sh (removes it)"
     fi
   elif [[ ! -x "$launcher" ]]; then
-    report_drift "~/.config/devbox/browser missing or not executable (the $BROWSER launcher for Edge on WSL)." \
+    report_drift "~/.config/devbox/browser missing or not executable (the \$BROWSER launcher for Edge on WSL)." \
       "fix: bash setup-ubuntu.sh"
   elif [[ "$(cat "$launcher")" != "$launcher_expected" ]]; then
     report_drift "~/.config/devbox/browser differs from what setup-ubuntu.sh generates." \
@@ -380,6 +380,22 @@ if [[ "$CHECK_CONFIG" == "true" ]]; then
       if [[ "$(git config --global --get commit.gpgsign 2>/dev/null)" != "true" ]]; then
         report_drift "git commit.gpgsign is not true — commits go out unsigned." "fix: bash setup-ubuntu.sh"
       fi
+    fi
+  fi
+
+  # The ~/.local/bin/opencode launcher that turns the free models off (a symlink from
+  # an earlier setup leaves them on).
+  opencode_expected="$(bash "$SETUP" --render-opencode 2>/dev/null)"
+  opencode_launcher="$HOME/.local/bin/opencode"
+  if [[ "$(setup_param INSTALL_OPENCODE)" == "true" && -x "$HOME/.opencode/bin/opencode" ]]; then
+    if [[ -n "$opencode_expected" ]]; then
+      if [[ -L "$opencode_launcher" || ! -x "$opencode_launcher" || "$(cat "$opencode_launcher")" != "$opencode_expected" ]]; then
+        report_drift "~/.local/bin/opencode is not the launcher setup generates, so OpenCode may offer its free models." \
+          "fix: bash setup-ubuntu.sh" "keep: set OPENCODE_FREE_MODELS=true in setup-ubuntu.sh"
+      fi
+    elif [[ ! -L "$opencode_launcher" ]]; then
+      report_drift "~/.local/bin/opencode is not the plain symlink OPENCODE_FREE_MODELS=true expects." \
+        "fix: bash setup-ubuntu.sh"
     fi
   fi
 
