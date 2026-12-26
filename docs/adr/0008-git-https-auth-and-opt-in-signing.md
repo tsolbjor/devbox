@@ -22,7 +22,14 @@
   `ensure_git_credential_manager` sets `credential.helper` to Git for Windows'
   `git-credential-manager.exe`. `useHttpPath=true` is scoped to `dev.azure.com`; set
   globally it makes GCM store a GitHub credential per repository. Native Ubuntu sets
-  nothing; `gh auth login` covers GitHub. Existing `git@` remotes keep working.
+  nothing by default; `gh auth login` covers GitHub. Existing `git@` remotes keep
+  working.
+- **Azure Repos on native, opt-in** (`AZURE_REPOS_AZ_AUTH=true`): a generated helper,
+  `~/.local/bin/git-credential-azrepos`, scoped to `https://dev.azure.com` and
+  `https://*.visualstudio.com`, hands git a token from `az account get-access-token`.
+  Git then signs in as the folder's az login (a service principal on a headless
+  machine, [ADR 0006](0006-per-folder-env-with-mise.md)), with no secret stored.
+  Every other host keeps its own host-scoped helper (`gh`, `glab`, a token).
 - **Signing is off by default** (`GIT_SIGN_COMMITS=false`), and `ENSURE_SSH_KEY`
   follows it: the SSH key exists only to sign.
 - **With `GIT_SIGN_COMMITS=true`**, `setup-ubuntu.sh` does the minimum git needs:

@@ -173,6 +173,22 @@ audit warns 30 days before it expires. To rotate, move the old file aside, rerun
 setup, attach the new `sp.crt` with `--append`, and remove the old credential from
 the app.
 
+### Git on Azure Repos through az
+
+Native Ubuntu sets no git credential helper of its own. With `AZURE_REPOS_AZ_AUTH=true`,
+setup writes `~/.local/bin/git-credential-azrepos` and points git at it for
+`https://dev.azure.com` and `https://*.visualstudio.com` only. It hands git an Entra
+token from `az account get-access-token`, so git signs in to Azure Repos as whoever
+az is logged in as in the folder's `AZURE_CONFIG_DIR`: a client folder's service
+principal, or you. Nothing is stored; without an az login git falls through to its
+prompt. A service principal must be a user in each Azure DevOps organisation, with a
+Basic licence (Organization settings → Users), before it can read repos.
+
+Helpers are chosen per host, so the others sit beside it: `gh auth setup-git` for
+GitHub, `glab auth login` for GitLab, and for any other host (Gitea, Forgejo) a
+host-scoped helper (`git config --global credential.https://git.example.com.helper
+store`, a token kept in plain text in `~/.git-credentials`) or an SSH remote.
+
 direnv stays installed and hooked for repos that ship their own `.envrc` (`direnv
 allow` it as before). For a folder of your own, prefer `mise.toml`: it works the
 same in pwsh. A plain `.envrc` of yours with only `export` lines moves over as-is,

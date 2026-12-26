@@ -408,6 +408,21 @@ if [[ "$CHECK_CONFIG" == "true" ]]; then
     fi
   fi
 
+  # Azure Repos signs in through az (AZURE_REPOS_AZ_AUTH, native only): the generated
+  # helper, byte for byte, and both host-scoped git settings pointing at it.
+  if [[ "$(setup_param AZURE_REPOS_AZ_AUTH)" == "true" ]] && ! on_wsl; then
+    azr_helper="$HOME/.local/bin/git-credential-azrepos"
+    if [[ ! -x "$azr_helper" || "$(cat "$azr_helper")" != "$(bash "$SETUP" --render-azrepos 2>/dev/null)" ]]; then
+      report_drift "$azr_helper is missing or not the helper setup generates." "fix: bash setup-ubuntu.sh"
+    fi
+    for azr_url in https://dev.azure.com 'https://*.visualstudio.com'; do
+      if [[ "$(git config --global --get "credential.$azr_url.helper" 2>/dev/null)" != "$azr_helper" ]]; then
+        report_drift "git credential.$azr_url.helper does not point at $azr_helper, so git does not sign in to Azure Repos through az." \
+          "fix: bash setup-ubuntu.sh"
+      fi
+    done
+  fi
+
   # The service principal certificate az logs in with (AZ_SP_CERT): there, private,
   # and not about to expire. setup never replaces it, so expiry is only a warning.
   if [[ "$(setup_param AZ_SP_CERT)" == "true" ]]; then
