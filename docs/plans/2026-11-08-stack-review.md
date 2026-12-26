@@ -94,9 +94,9 @@ or removes a path.
 - [ ] **T7. Trims:** 7-Zip (Windows 11 extracts 7z and rar); on Ubuntu glow, eza or yazi
   if unused, and atuin (about 100 lines, overlaps fzf's Ctrl+R) if its history search
   isn't used weekly; bat is installed but wired into nothing.
-- [ ] **Native Ubuntu** sets up no HTTPS credential helper, Docker or VS Code. That is
-  out of scope and documented; GCM for Linux could fill the first if someone works on
-  Azure DevOps from a native machine.
+- [ ] **Native Ubuntu** sets up no HTTPS credential helper or VS Code (Docker Engine is
+  installed since 2026-12-26, ADR 0011). That is out of scope and documented; GCM for
+  Linux could fill the first if someone works on Azure DevOps from a native machine.
 - [ ] **Small cuts found in the 2026-12-20 script review, not yet done:** one
   `ensure_local_bin_shim` helper for the five `~/.local/bin` shims; reuse
   `write_generated` in the four places that write files by hand; fd/bat/fzf from mise

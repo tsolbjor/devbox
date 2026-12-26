@@ -68,8 +68,9 @@ MISE_MIN_VERSION="${MISE_MIN_VERSION:-2026.11.1}"  # older mise cannot read lock
 INSTALL_1PASSWORD_CLI="${INSTALL_1PASSWORD_CLI:-auto}"  # `op`, from 1Password's apt repo — auto: on native only. On
                                                   # WSL `op` is the Windows op.exe (OP_USE_WINDOWS_EXE), which
                                                   # unlocks through the Windows app; a Linux `op` cannot reach it
-INSTALL_1PASSWORD_APP="${INSTALL_1PASSWORD_APP:-auto}"  # 1Password desktop app, same repo — auto: on native only;
-                                                  # on WSL the Windows app is the one to use (setup-windows.ps1)
+INSTALL_1PASSWORD_APP="${INSTALL_1PASSWORD_APP:-auto}"  # 1Password desktop app, same repo — auto: on native machines
+                                                  # that boot to a desktop (graphical.target), so not on a headless
+                                                  # server or VM; on WSL the Windows app is the one to use
 INSTALL_QEMU_GUEST_AGENT="${INSTALL_QEMU_GUEST_AGENT:-auto}"  # qemu-guest-agent, for a KVM/Proxmox VM — auto: only
                                                   # when the hypervisor offers the agent's channel
                                                   # (/dev/virtio-ports/org.qemu.guest_agent.0; in Proxmox:
@@ -170,6 +171,11 @@ AZD_USE_AZ_CLI_AUTH="${AZD_USE_AZ_CLI_AUTH:-true}"  # azd signs in through az (a
 INSTALL_DOTNET_TOOLS="${INSTALL_DOTNET_TOOLS:-true}"  # .NET global tools, listed in ensure_dotnet_tools: dotnet-outdated
                                                       # (the NuGet counterpart to ncu), dotnet-ef, linux-dev-certs
 INSTALL_PYTHON="${INSTALL_PYTHON:-true}"          # python3 venv/pip + pipx + uv
+INSTALL_DOCKER_ENGINE="${INSTALL_DOCKER_ENGINE:-auto}"  # Docker Engine (docker-ce + buildx + compose) from Docker's apt
+                                                  # repo, your user in the `docker` group — auto: on native machines
+                                                  # that boot with systemd (not containers). Never on WSL, where
+                                                  # Rancher Desktop owns the socket. A docker from elsewhere
+                                                  # (Rancher Desktop, Podman, docker.io) is left alone
 DOCKER_CHECK="${DOCKER_CHECK:-true}"              # verify docker answers (on WSL: Rancher Desktop's integration)
 USE_WINDOWS_GCM="${USE_WINDOWS_GCM:-auto}"        # HTTPS git auth via Git for Windows' Credential Manager
                                                   # (Entra/browser sign-in; Azure DevOps and GitHub) — auto: on WSL only
@@ -208,6 +214,7 @@ expected_clis() {
   [[ "$INSTALL_ASPIRE" == "true" ]]          && echo aspire
   [[ "$INSTALL_AZD" == "true" ]]             && echo azd
   [[ "$INSTALL_PYTHON" == "true" ]]          && printf '%s\n' python3 pipx uv
+  [[ "$INSTALL_DOCKER_ENGINE" == "true" ]] && ! on_wsl && echo docker
   return 0
 }
 
@@ -275,8 +282,19 @@ detect_devbox_env() {
   resolve_auto CONFIGURE_WSL_CONF
   resolve_auto USE_WINDOWS_GCM
   resolve_auto_native INSTALL_1PASSWORD_CLI
-  resolve_auto_native INSTALL_1PASSWORD_APP
   resolve_auto_native INSTALL_T3_CODE
+  # A GUI app is only worth installing where the machine boots to a desktop.
+  if [[ "$INSTALL_1PASSWORD_APP" == "auto" ]]; then
+    if ! on_wsl && [[ "$(systemctl get-default 2>/dev/null || true)" == "graphical.target" ]]; then
+      INSTALL_1PASSWORD_APP=true
+    else
+      INSTALL_1PASSWORD_APP=false
+    fi
+  fi
+  # dockerd needs systemd as PID 1: a container (CI) has none, so it gets no engine.
+  if [[ "$INSTALL_DOCKER_ENGINE" == "auto" ]]; then
+    if ! on_wsl && [[ -d /run/systemd/system ]]; then INSTALL_DOCKER_ENGINE=true; else INSTALL_DOCKER_ENGINE=false; fi
+  fi
   if [[ "$INSTALL_QEMU_GUEST_AGENT" == "auto" ]]; then
     if [[ -e "$QEMU_GA_PORT" ]]; then INSTALL_QEMU_GUEST_AGENT=true; else INSTALL_QEMU_GUEST_AGENT=false; fi
   fi
@@ -1914,6 +1932,55 @@ docker_check() {
   fi
 }
 
+# Docker Engine on native Ubuntu, laid out as Docker's install guide does (deb822
+# source, keyring in /etc/apt/keyrings). Not Ubuntu's docker.io: it lags and has no
+# buildx or compose v2. update-ubuntu.sh's apt upgrade keeps it current.
+ensure_docker_engine() {
+  if on_wsl; then
+    echo "⚠ INSTALL_DOCKER_ENGINE=true ignored on WSL: a second dockerd fights Rancher Desktop for the socket"
+    return 0
+  fi
+  local docker
+  docker="$(type -P docker 2>/dev/null || true)"
+  if [[ -n "$docker" ]] && ! is_pkg_installed docker-ce-cli; then
+    echo "✓ docker already installed, not from Docker's apt repo ($docker) — left as it is"
+    return 0
+  fi
+  if ! is_pkg_installed docker-ce && ! apt_repo_present "download.docker.com/linux/ubuntu"; then
+    echo "→ Adding Docker's apt repo"
+    sudo install -m 0755 -d /etc/apt/keyrings
+    sudo curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
+    sudo chmod a+r /etc/apt/keyrings/docker.asc
+    local suite
+    suite="$(. /etc/os-release && echo "${UBUNTU_CODENAME:-$VERSION_CODENAME}")"
+    printf 'Types: deb\nURIs: https://download.docker.com/linux/ubuntu\nSuites: %s\nComponents: stable\nSigned-By: /etc/apt/keyrings/docker.asc\n' "$suite" \
+      | sudo tee /etc/apt/sources.list.d/docker.sources > /dev/null
+    sudo apt-get update -y
+  fi
+  ensure_pkg docker-ce
+  ensure_pkg docker-ce-cli
+  ensure_pkg containerd.io
+  ensure_pkg docker-buildx-plugin
+  ensure_pkg docker-compose-plugin
+  if systemctl is-enabled --quiet docker && systemctl is-active --quiet docker; then
+    echo "✓ docker service enabled and running"
+  else
+    echo "→ Enabling and starting the docker service"
+    sudo systemctl enable --now docker
+  fi
+  # Membership in `docker` is root-equivalent on this machine — the trade Docker's own
+  # post-install steps make so plain `docker` works for devcontainers and Testcontainers.
+  local groups
+  groups=" $(id -nG "$USER") "
+  if [[ "$groups" == *" docker "* ]]; then
+    echo "✓ $USER is in the docker group"
+  else
+    echo "→ Adding $USER to the docker group"
+    sudo usermod -aG docker "$USER"
+    echo "⚠ Log out and back in (or run: newgrp docker) before docker works without sudo"
+  fi
+}
+
 ensure_git_signing() {
   # SSH-sign commits/tags through whatever agent the session has (ssh-agent, the
   # 1Password SSH agent, the one VS Code forwards into a dev container). GitHub
@@ -2038,6 +2105,7 @@ TOTAL_STEPS=7  # apt update, base packages, zsh, fd shim, code dir, shell config
 [[ "$INSTALL_AZD"        == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
 [[ "$INSTALL_DOTNET_TOOLS" == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
 [[ "$INSTALL_PYTHON"     == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
+[[ "$INSTALL_DOCKER_ENGINE" == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
 [[ "$DOCKER_CHECK"       == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
 [[ "$ENSURE_SSH_KEY"     == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
 
@@ -2209,6 +2277,11 @@ if [[ "$INSTALL_PYTHON" == "true" ]]; then
   ensure_python
 fi
 
+if [[ "$INSTALL_DOCKER_ENGINE" == "true" ]]; then
+  log "Installing Docker Engine"
+  ensure_docker_engine
+fi
+
 if [[ "$DOCKER_CHECK" == "true" ]]; then
   if on_wsl; then log "Checking docker (Rancher Desktop WSL integration)"; else log "Checking docker"; fi
   docker_check
@@ -2247,5 +2320,9 @@ if on_wsl; then
   next_step "Select 'Reopen in Container' in VS Code when a .devcontainer/ exists (Rancher Desktop runs docker)"
 else
   next_step "Clone repos into: $CODE_DIR — for GitHub over HTTPS: gh auth setup-git (no other credential helper is set)"
-  next_step "Docker and an editor are yours to choose: setup installs neither on native Ubuntu"
+  if [[ "$INSTALL_DOCKER_ENGINE" == "true" ]]; then
+    next_step "An editor is yours to choose: setup installs none on native Ubuntu (VS Code Remote-SSH works against a headless machine)"
+  else
+    next_step "Docker and an editor are yours to choose: setup installs neither here"
+  fi
 fi

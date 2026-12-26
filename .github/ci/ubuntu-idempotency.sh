@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Rerun-safety test for setup-ubuntu.sh, run as root inside a fresh ubuntu:24.04
-# container with the repo mounted read-only at /src:
+# Rerun-safety test for setup-ubuntu.sh, run as root inside a fresh ubuntu:24.04 or
+# ubuntu:26.04 container (CI runs both) with the repo mounted read-only at /src:
 #
 #   docker run --rm -e GITHUB_TOKEN -e DEVBOX_ENV=native -v "$PWD:/src:ro" ubuntu:24.04 \
 #     bash /src/.github/ci/ubuntu-idempotency.sh

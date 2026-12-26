@@ -5,7 +5,7 @@ Ubuntu machine. For the short version, see the [Quick Start](../README.md#quick-
 
 ## Prerequisites
 
-- Ubuntu 24.04 LTS (the version CI tests) — inside WSL2, or native
+- Ubuntu 24.04 or 26.04 LTS (the versions CI tests) — inside WSL2, or native
 - sudo access
 
 ## Running it
@@ -31,7 +31,7 @@ The script detects where it runs (`DEVBOX_ENV=auto`) and prints it first:
 | `/etc/wsl.conf` | merged | skipped |
 | Git identity | existing Git config, else the Windows (Entra) user | existing Git config, else `GIT_NAME`/`GIT_EMAIL` required |
 | HTTPS Git auth | Git for Windows' Credential Manager | none set — `gh auth login` covers GitHub |
-| Docker | checks Rancher Desktop's WSL integration | checks any engine answers; installs none |
+| Docker | checks Rancher Desktop's WSL integration | installs Docker Engine (systemd machines; `INSTALL_DOCKER_ENGINE`), then checks it answers |
 
 Force either path with `DEVBOX_ENV=wsl` / `DEVBOX_ENV=native` (a container always detects as native).
 
@@ -86,7 +86,7 @@ Commits and tags are then SSH-signed with `~/.ssh/id_ed25519`
 | Shell | zsh (set as default), oh-my-zsh as a framework, Starship, fzf, zoxide, zsh-autosuggestions + zsh-syntax-highlighting + fzf-tab (oh-my-zsh plugins) — all configured in a generated `~/.config/devbox/<shell>rc`; your `~/.zshrc`/`~/.bashrc` only gets one loader block, and stays yours |
 | Shell UX | 200 000-line history for bash and zsh (flushed per command), inline suggestions in a readable colour, PSReadLine-style accept keys (`→` at the end of the line, `Ctrl+Space`, `Ctrl+→`, `Tab`), `Ctrl+R` history picker |
 | Dev tools | git, build-essential, ripgrep, fd, bat, eza, jq, yq, sops, wget, zip, git-delta, lazygit, glow, yazi, micro, GitHub CLI, 1Password CLI (`op`; native only — on WSL `op` is the Windows `op.exe`, see below), Node.js via mise (a repo's `.nvmrc` / `.node-version` picks its version) |
-| Desktop apps | 1Password (native Ubuntu only — on WSL the Windows app is the one to use; `INSTALL_1PASSWORD_APP=true` forces it) |
+| Desktop apps | 1Password (native Ubuntu that boots to a desktop only — not a headless server or VM, and on WSL the Windows app is the one to use; `INSTALL_1PASSWORD_APP=true` forces it) |
 | VM guest | qemu-guest-agent, on a KVM/Proxmox VM whose guest agent option is on (`INSTALL_QEMU_GUEST_AGENT=auto` checks for its port; Proxmox: Options → QEMU Guest Agent, then restart the VM from the host) |
 | Agentic CLIs | Claude Code (native install, self-updating), Codex (npm global), OpenCode (`opencode`, its own installer into `~/.opencode/bin` with a `~/.local/bin` launcher that [hides its free models](#opencodes-free-models); `update-ubuntu.sh` reinstalls when a newer release is out), T3 Code (`t3`, native Ubuntu only — its own installer; `update-ubuntu.sh` runs `t3 update`. On WSL the Windows desktop app runs its own server in the distro, see [below](#t3-code-on-wsl)) |
 | Languages | .NET SDK (10 LTS, newest feature band, in `~/.dotnet` — Ubuntu's apt feed stops at 1xx), Aspire CLI, `dotnet outdated` (NuGet's `ncu`), Python (venv/pip/pipx/uv) |
@@ -95,7 +95,7 @@ Commits and tags are then SSH-signed with `~/.ssh/id_ed25519`
 | Where tools come from | apt for the base, mise for the single-binary CLIs (kubectl at the pinned minor, helm, OpenTofu, gh, eza, kubelogin, azcopy, kubectx/kubens, k9s, stern, starship, zoxide, delta, lazygit, glow, yq, sops, yazi, atuin — listed in the generated `~/.config/mise/conf.d/devbox.toml`, downloads verified against the aqua registry's checksums and attestations; azcopy isn't in that registry and comes from its GitHub releases). Your own global mise tools go in `~/.config/mise/config.toml` |
 | Per-folder env | mise (`mise.toml` `[env]`, the devbox convention, same as pwsh); direnv for repos that ship their own `.envrc` |
 | Azure | Azure CLI (Microsoft's apt repo, extensions in one shared `AZURE_EXTENSION_DIR`), `azd` signing in through az; an az login per folder via mise (below); `azcopy` for bulk copies to and from Azure Storage, signing in through az (`AZCOPY_AUTO_LOGIN_TYPE=AZCLI`) |
-| Containers | verifies docker answers — on WSL, that Rancher Desktop's docker is wired in |
+| Containers | Docker Engine with buildx and compose on native Ubuntu (Docker's apt repo; you join the `docker` group, so log in again once; a docker from Rancher Desktop or Podman is left alone), then verifies docker answers — on WSL, that Rancher Desktop's docker is wired in |
 | Git | user config (on WSL auto-detected from Windows), defaults, SSH commit signing (opt-in), on WSL HTTPS auth via the Windows Git Credential Manager |
 | SSH | only with `GIT_SIGN_COMMITS=true` (off by default): an ed25519 key with a passphrase that **signs** commits — git logs in over HTTPS, not SSH. Setup creates it only in a terminal; git signs through the session's agent. See [Signing commits](#signing-commits) |
 | System | on WSL: /etc/wsl.conf (automount metadata, systemd — merged key by key, other settings kept) |
@@ -166,8 +166,10 @@ the prompt, so a script calls `op.exe` itself. `OP_USE_WINDOWS_EXE=false` drops 
 alias; `INSTALL_1PASSWORD_CLI=true` installs the Linux `op` anyway (for `op signin`
 or a service account token).
 
-On native Ubuntu, setup installs `op` from 1Password's apt repo plus the desktop app,
-and the same setting lets `op` unlock through the app.
+On native Ubuntu, setup installs `op` from 1Password's apt repo, plus the desktop app
+when the machine boots to a desktop, and the same setting lets `op` unlock through the
+app. On a headless machine `op` signs in on its own (`op signin`, or a service account
+token).
 
 ## Sign-in pages open in Edge on WSL
 

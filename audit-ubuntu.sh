@@ -493,7 +493,8 @@ fi
 # engine owns the socket. This section does.
 #
 # On a native machine there is no Rancher to shadow: docker-ce is the ordinary
-# engine there, so only reachability is reported, never counted as drift.
+# engine there (setup installs it, INSTALL_DOCKER_ENGINE), so reachability and the
+# docker group are reported, never counted as drift.
 if [[ "$CHECK_DOCKER" == "true" ]] && ! on_wsl; then
   section "Docker engine"
   if ! command -v docker >/dev/null 2>&1; then
@@ -502,6 +503,14 @@ if [[ "$CHECK_DOCKER" == "true" ]] && ! on_wsl; then
     report_ok "docker daemon answers ($os)."
   else
     report_warn "docker CLI present ($(command -v docker)) but the daemon is not reachable."
+  fi
+  if dpkg -s docker-ce >/dev/null 2>&1; then
+    user_groups=" $(id -nG "$USER") "
+    if [[ "$user_groups" == *" docker "* ]]; then
+      report_ok "$USER is in the docker group."
+    else
+      report_warn "$USER is not in the docker group — fix: sudo usermod -aG docker $USER, then log in again."
+    fi
   fi
 elif [[ "$CHECK_DOCKER" == "true" ]]; then
   section "Docker engine (Rancher Desktop)"
