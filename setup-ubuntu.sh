@@ -60,6 +60,13 @@ INSTALL_OPENTOFU="${INSTALL_OPENTOFU:-true}"      # `tofu` — Terraform-compati
 INSTALL_AZURE_CLI="${INSTALL_AZURE_CLI:-true}"    # `az`, from Microsoft's apt repo. Extensions go to one shared
                                                   # AZURE_EXTENSION_DIR, so a per-folder AZURE_CONFIG_DIR keeps them
 INSTALL_AZCOPY="${INSTALL_AZCOPY:-true}"          # `azcopy` — bulk copy to and from Azure Storage
+AZ_SP_CERT="${AZ_SP_CERT:-false}"                 # a key + self-signed certificate on this machine for
+                                                  # `az login --service-principal --certificate`: the key never
+                                                  # leaves it, you attach the public half to the app registration.
+                                                  # Never overwritten; the audit warns 30 days before it expires
+AZ_SP_CERT_PATH="${AZ_SP_CERT_PATH:-$HOME/.config/devbox/azure/sp.pem}"  # key + cert in one PEM (az's format,
+                                                  # mode 600); the public cert goes next to it as sp.crt
+AZ_SP_CERT_DAYS="${AZ_SP_CERT_DAYS:-365}"         # validity of a newly created certificate
 INSTALL_MISE="${INSTALL_MISE:-true}"              # per-folder environment: a trusted mise.toml's [env] — e.g. a
                                                   # client's KUBECONFIG and AZURE_CONFIG_DIR, see docs/ubuntu.md.
                                                   # Also installs the CLI tools below (k9s, stern, starship,
@@ -151,6 +158,10 @@ INSTALL_CODEX="${INSTALL_CODEX:-true}"               # `codex`  — @openai/code
 INSTALL_OPENCODE="${INSTALL_OPENCODE:-true}"         # `opencode` — opencode.ai native binary
 OPENCODE_FREE_MODELS="${OPENCODE_FREE_MODELS:-false}"   # false hides OpenCode's free hosted models (ADR 0007)
 INSTALL_T3_CODE="${INSTALL_T3_CODE:-auto}"           # `t3`     — T3 Code CLI/server (t3.codes) — auto: on native only
+INSTALL_T3_SERVICE="${INSTALL_T3_SERVICE:-auto}"     # T3 Code's server as a systemd user service (t3code.service)
+                                                     # with lingering on, so it runs at boot and after logout —
+                                                     # auto: with the CLI on a headless machine (systemd, not
+                                                     # graphical.target). Remote access stays yours: `t3 up --lan`
 CONFIGURE_WSL_CONF="${CONFIGURE_WSL_CONF:-auto}"   # merge /etc/wsl.conf — auto: on WSL only
 WSL_ENABLE_SYSTEMD="${WSL_ENABLE_SYSTEMD:-true}"   # requires Windows 11 22H2+ / WSL 2.0
 SET_ZSH_DEFAULT="${SET_ZSH_DEFAULT:-true}"
@@ -289,6 +300,15 @@ detect_devbox_env() {
       INSTALL_1PASSWORD_APP=true
     else
       INSTALL_1PASSWORD_APP=false
+    fi
+  fi
+  # Serving is why a headless machine has T3; on a desktop you start `t3` yourself.
+  if [[ "$INSTALL_T3_SERVICE" == "auto" ]]; then
+    if [[ "$INSTALL_T3_CODE" == "true" ]] && ! on_wsl && [[ -d /run/systemd/system ]] \
+        && [[ "$(systemctl get-default 2>/dev/null || true)" != "graphical.target" ]]; then
+      INSTALL_T3_SERVICE=true
+    else
+      INSTALL_T3_SERVICE=false
     fi
   fi
   # dockerd needs systemd as PID 1: a container (CI) has none, so it gets no engine.
@@ -969,6 +989,30 @@ ensure_t3_code() {
   fi
 }
 
+# T3's own `t3 service install` writes and starts the user unit; lingering keeps the
+# user's systemd — and so the service — running with nobody logged in.
+ensure_t3_service() {
+  local t3 linger
+  t3="$(type -P t3 2>/dev/null || echo "$HOME/.local/bin/t3")"
+  linger="$(loginctl show-user "$USER" --property=Linger --value 2>/dev/null || true)"
+  if [[ "$linger" == "yes" ]]; then
+    echo "✓ lingering on for $USER (user services run at boot and after logout)"
+  else
+    echo "→ Turning lingering on for $USER"
+    sudo loginctl enable-linger "$USER"
+  fi
+  if ! systemctl --user show-environment >/dev/null 2>&1; then
+    echo "⚠ No systemd user session here (sudo -u or su?) — log in as $USER over SSH or the console and rerun"
+    return 0
+  fi
+  if systemctl --user is-enabled --quiet t3code.service 2>/dev/null \
+      && systemctl --user is-active --quiet t3code.service; then
+    echo "✓ T3 Code service enabled and running (t3code.service)"
+  else
+    echo "→ Installing the T3 Code service (t3 service install)"
+    "$t3" service install
+  fi
+}
 
 ensure_bat() {
   ensure_pkg bat
@@ -1932,6 +1976,42 @@ docker_check() {
   fi
 }
 
+# A key and self-signed certificate for an Entra service principal, made here so the
+# private key never leaves the machine. az wants both in one unencrypted PEM (it takes
+# no passphrase), so the file is mode 600 in a 700 directory. An existing file is never
+# replaced: rotating means attaching a new certificate first, so that is done by hand.
+ensure_az_sp_cert() {
+  local pem="$AZ_SP_CERT_PATH" dir crt mode
+  dir="$(dirname "$pem")"
+  crt="${pem%.pem}.crt"
+  if [[ -f "$pem" ]]; then
+    mode="$(stat -c %a "$pem")"
+    if [[ "$mode" == "600" ]]; then
+      echo "✓ service principal certificate present: $pem"
+    else
+      echo "→ Restricting $pem to mode 600 (was $mode)"
+      chmod 600 "$pem"
+    fi
+    if ! openssl x509 -in "$pem" -noout -checkend $(( 30 * 86400 )) >/dev/null; then
+      echo "⚠ It expires $(openssl x509 -in "$pem" -noout -enddate | cut -d= -f2) — attach a new one to the app registration, then replace the file"
+    fi
+    return 0
+  fi
+  echo "→ Creating a service principal key and certificate ($AZ_SP_CERT_DAYS days): $pem"
+  mkdir -p "$dir"
+  chmod 700 "$dir"
+  (
+    umask 077
+    local key
+    key="$(mktemp)"
+    openssl req -x509 -newkey rsa:2048 -nodes -sha256 -days "$AZ_SP_CERT_DAYS" \
+      -subj "/CN=devbox $(hostname)" -keyout "$key" -out "$crt" 2>/dev/null
+    cat "$key" "$crt" > "$pem"
+    rm -f "$key"
+  )
+  chmod 644 "$crt"
+}
+
 # Docker Engine on native Ubuntu, laid out as Docker's install guide does (deb822
 # source, keyring in /etc/apt/keyrings). Not Ubuntu's docker.io: it lags and has no
 # buildx or compose v2. update-ubuntu.sh's apt upgrade keeps it current.
@@ -2087,6 +2167,8 @@ TOTAL_STEPS=7  # apt update, base packages, zsh, fd shim, code dir, shell config
 [[ "$CONFIGURE_WSL_CONF" == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
 [[ "$SET_GIT_DEFAULTS"   == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
 [[ "$INSTALL_AZURE_CLI"  == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
+[[ "$AZ_SP_CERT"         == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
+[[ "$INSTALL_T3_SERVICE" == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
 [[ "$INSTALL_MISE"       == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
 [[ "$INSTALL_1PASSWORD_CLI" == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
 [[ "$INSTALL_1PASSWORD_APP" == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
@@ -2190,6 +2272,11 @@ if [[ "$INSTALL_AZURE_CLI" == "true" ]]; then
   ensure_azure_cli
 fi
 
+if [[ "$AZ_SP_CERT" == "true" ]]; then
+  log "Ensuring the service principal certificate for az"
+  ensure_az_sp_cert
+fi
+
 if [[ "$INSTALL_MISE" == "true" ]]; then
   log "Installing mise and the CLI tools it provides"
   ensure_mise
@@ -2249,6 +2336,11 @@ fi
 if [[ "$INSTALL_T3_CODE" == "true" ]]; then
   log "Installing T3 Code"
   ensure_t3_code
+fi
+
+if [[ "$INSTALL_T3_SERVICE" == "true" ]]; then
+  log "Running T3 Code as a service"
+  ensure_t3_service
 fi
 
 if [[ "$INSTALL_DOTNET" == "true" ]]; then
@@ -2314,6 +2406,17 @@ else
   next_step "Commits are not signed. To sign them: GIT_SIGN_COMMITS=true bash setup-ubuntu.sh"
 fi
 next_step "Authenticate GitHub CLI: gh auth login"
+if [[ "$AZ_SP_CERT" == "true" && -f "${AZ_SP_CERT_PATH%.pem}.crt" ]]; then
+  next_step "Attach the certificate to the app registration, from a session that may edit it:" \
+    "az ad app credential reset --id <appId> --cert @${AZ_SP_CERT_PATH%.pem}.crt --append" \
+    "(SHA-1 thumbprint $(openssl x509 -in "${AZ_SP_CERT_PATH%.pem}.crt" -noout -fingerprint -sha1 | cut -d= -f2 | tr -d :))" \
+    "Then log in once per AZURE_CONFIG_DIR; az renews its tokens from the certificate:" \
+    "az login --service-principal -u <appId> --tenant <tenant> --certificate $AZ_SP_CERT_PATH"
+fi
+if [[ "$INSTALL_T3_SERVICE" == "true" ]]; then
+  next_step "Reach T3 Code from your other machines over the LAN: t3 up --lan, then t3 pair" \
+    "(plain HTTP: a trusted network only — t3 status shows the address)"
+fi
 if on_wsl; then
   next_step "Clone repos into: $CODE_DIR (HTTPS remotes sign in through Git for Windows' GCM)"
   next_step "Open a repo: cd <repo> && code ."

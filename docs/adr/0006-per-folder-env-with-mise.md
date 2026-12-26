@@ -34,6 +34,12 @@ code root.
   to `auth.useAzCliAuth true`, so it uses the folder's az login. On Ubuntu azcopy does
   the same through `AZCOPY_AUTO_LOGIN_TYPE=AZCLI` in the rc.
 
+- **Service principal login:** `AZ_SP_CERT=true` makes a key and self-signed
+  certificate on the machine (`~/.config/devbox/azure/sp.pem`, mode 600, never
+  replaced); the user attaches `sp.crt` to the app registration and runs
+  `az login --service-principal --certificate` once per `AZURE_CONFIG_DIR`. Setup
+  doesn't log in: which folders and tenants get the login is the user's.
+
 ## Alternatives considered
 
 - **Replace direnv with mise outright:** breaks repos that ship an `.envrc`.

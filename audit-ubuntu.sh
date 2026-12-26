@@ -407,6 +407,36 @@ if [[ "$CHECK_CONFIG" == "true" ]]; then
         "fix: bash setup-ubuntu.sh" "keep: set AZD_USE_AZ_CLI_AUTH=false in setup-ubuntu.sh"
     fi
   fi
+
+  # The service principal certificate az logs in with (AZ_SP_CERT): there, private,
+  # and not about to expire. setup never replaces it, so expiry is only a warning.
+  if [[ "$(setup_param AZ_SP_CERT)" == "true" ]]; then
+    sp_pem="$(setup_param AZ_SP_CERT_PATH)"
+    sp_pem="${sp_pem/#\$HOME/$HOME}"
+    if [[ ! -f "$sp_pem" ]]; then
+      report_drift "No service principal certificate at $sp_pem." "fix: bash setup-ubuntu.sh"
+    else
+      sp_mode="$(stat -c %a "$sp_pem")"
+      [[ "$sp_mode" == "600" ]] || report_drift "$sp_pem holds a private key but is mode $sp_mode." "fix: chmod 600 $sp_pem"
+      if ! openssl x509 -in "$sp_pem" -noout -checkend $(( 30 * 86400 )) >/dev/null 2>&1; then
+        report_warn "The service principal certificate expires $(openssl x509 -in "$sp_pem" -noout -enddate 2>/dev/null | cut -d= -f2) — attach a new one, then replace $sp_pem."
+      fi
+    fi
+  fi
+
+  # T3 Code's server as a user service (INSTALL_T3_SERVICE): running, and lingering on
+  # so it survives logout. Checked wherever the unit is installed.
+  if command -v systemctl >/dev/null 2>&1 && systemctl --user cat t3code.service >/dev/null 2>&1; then
+    if systemctl --user is-active --quiet t3code.service; then
+      report_ok "T3 Code service running (t3code.service)."
+    else
+      report_warn "t3code.service is installed but not running — fix: t3 service restart"
+    fi
+    if [[ "$(loginctl show-user "$USER" --property=Linger --value 2>/dev/null || true)" != "yes" ]]; then
+      report_drift "Lingering is off for $USER, so the T3 Code service stops at logout and does not start at boot." \
+        "fix: sudo loginctl enable-linger $USER"
+    fi
+  fi
 fi
 
 # ---------- extras (snap / pipx / npm) ----------

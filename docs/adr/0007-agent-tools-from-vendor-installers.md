@@ -42,6 +42,10 @@ These three don't fit winget, apt or npm well:
     ([ADR 0003](0003-detect-wsl-vs-native.md)). A CLI an earlier setup left there is
     removed by hand with `t3 uninstall`. Selecting the distro in the app is a manual
     step, once per machine.
+  - Native, headless: `INSTALL_T3_SERVICE=auto` runs `t3 service install` (the
+    `t3code.service` user unit) and turns lingering on, when systemd runs but the
+    machine does not boot to `graphical.target`. Remote access (`t3 up --lan`,
+    T3 Connect, Tailscale) is left to the user and printed as a next step.
   - Native: `ensure_t3_code`; `update-ubuntu.sh` runs `t3 update` and prunes the
     replaced version.
 - **Codex** stays an ordinary package: winget `OpenAI.Codex` on Windows, an npm global

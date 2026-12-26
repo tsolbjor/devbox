@@ -57,6 +57,7 @@ as_user() {
     DEBIAN_FRONTEND=noninteractive \
     GITHUB_TOKEN="${GITHUB_TOKEN:-}" \
     DEVBOX_ENV="$DEVBOX_ENV" \
+    AZ_SP_CERT=true \
     GIT_NAME="CI Runner" GIT_EMAIL="ci@example.com" \
     bash -lc "cd '$REPO' && $1"
 }

@@ -150,6 +150,29 @@ context in the prompt, set `[kubernetes] disabled = false` in
 `~/.config/starship.toml`. The pwsh side works the same way
 ([windows.md](windows.md#a-kubeconfig-and-az-login-per-folder)).
 
+### az as a service principal with a certificate
+
+For a machine that signs in to Azure as an app rather than as you (a headless VM,
+say), set `AZ_SP_CERT=true`. Setup then creates a key and a self-signed certificate
+at `~/.config/devbox/azure/sp.pem` (`AZ_SP_CERT_PATH`; key and certificate in one
+file, mode 600, valid `AZ_SP_CERT_DAYS`, 365 by default), so the private key never
+leaves the machine. The public half goes next to it as `sp.crt`; attach it to the
+app registration from a session that may edit it, then log in on this machine:
+
+```bash
+az ad app credential reset --id <appId> --cert @sp.crt --append    # anywhere with rights on the app
+az login --service-principal -u <appId> --tenant <tenant> \
+  --certificate ~/.config/devbox/azure/sp.pem                       # on this machine
+```
+
+The login lands in the current `AZURE_CONFIG_DIR`, so do it once per client folder,
+like an interactive `az login`. az renews its tokens from the certificate, and azd,
+kubelogin (`azurecli`) and azcopy follow az. az reads no passphrase-protected PEM,
+so the key is protected only by its file mode. Setup never replaces the file; the
+audit warns 30 days before it expires. To rotate, move the old file aside, rerun
+setup, attach the new `sp.crt` with `--append`, and remove the old credential from
+the app.
+
 direnv stays installed and hooked for repos that ship their own `.envrc` (`direnv
 allow` it as before). For a folder of your own, prefer `mise.toml`: it works the
 same in pwsh. A plain `.envrc` of yours with only `export` lines moves over as-is,
@@ -194,6 +217,21 @@ model list is therefore empty. Servers already running keep their old list: run
 
 Set `OPENCODE_FREE_MODELS=true` to keep them, or start one server with
 `OPENCODE_DISABLE_FREE_MODELS=0 opencode --standalone`.
+
+## T3 Code as a service on a headless machine
+
+On native Ubuntu without a desktop (systemd, but not `graphical.target`, such as a
+Proxmox VM), setup runs T3 Code's server as a systemd user service:
+`t3 service install` writes and starts `t3code.service`, and `loginctl enable-linger`
+keeps it running at boot and after you log out. `INSTALL_T3_SERVICE=true` or `false`
+overrides the detection. Run setup from your own login (SSH or the console), not
+through `sudo -u`, or there is no user systemd to install into.
+
+How your other machines reach it is yours to choose: `t3 up --lan` serves it on the
+local network (plain HTTP, so a trusted network only), then `t3 pair` prints a
+one-time pairing link. `t3 status` shows the address. T3 Connect (`t3 up --connect`)
+and Tailscale (`t3 pair --tailscale`) are the alternatives. `update-ubuntu.sh` keeps
+running `t3 update`.
 
 ## T3 Code on WSL
 
