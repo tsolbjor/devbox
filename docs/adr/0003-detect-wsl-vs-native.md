@@ -19,9 +19,10 @@ container on a WSL host too, so it misdetects containers as WSL.
   always native.
 - Settings default to `auto` and follow it: `resolve_auto` for WSL-only steps
   (`CONFIGURE_WSL_CONF`, `USE_WINDOWS_GCM`), `resolve_auto_native` for native-only ones
-  (the T3 Code CLI; the 1Password app also needs a machine that boots to a desktop,
-  `graphical.target`, the T3 Code service one that does not, and Docker Engine systemd
-  as PID 1). New WSL-only steps are guarded with `on_wsl`.
+  (the T3 Code CLI; the 1Password app also needs a desktop, the T3 Code service a
+  machine without one, and Docker Engine systemd as PID 1). A desktop means an
+  enabled display manager (`/etc/systemd/system/display-manager.service`), not
+  `systemctl get-default`: Ubuntu Server and WSL report `graphical.target` without one. New WSL-only steps are guarded with `on_wsl`.
 - `INSTALL_QEMU_GUEST_AGENT=auto` follows the hypervisor's agent port
   (`/dev/virtio-ports/org.qemu.guest_agent.0`), not the virtualisation type: a KVM or
   Proxmox VM without the agent option has nothing for the agent to talk to, and the

@@ -220,7 +220,7 @@ Set `OPENCODE_FREE_MODELS=true` to keep them, or start one server with
 
 ## T3 Code as a service on a headless machine
 
-On native Ubuntu without a desktop (systemd, but not `graphical.target`, such as a
+On native Ubuntu without a desktop (systemd, but no display manager, such as a
 Proxmox VM), setup runs T3 Code's server as a systemd user service:
 `t3 service install` writes and starts `t3code.service`, and `loginctl enable-linger`
 keeps it running at boot and after you log out. `INSTALL_T3_SERVICE=true` or `false`

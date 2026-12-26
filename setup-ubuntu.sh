@@ -76,7 +76,7 @@ INSTALL_1PASSWORD_CLI="${INSTALL_1PASSWORD_CLI:-auto}"  # `op`, from 1Password's
                                                   # WSL `op` is the Windows op.exe (OP_USE_WINDOWS_EXE), which
                                                   # unlocks through the Windows app; a Linux `op` cannot reach it
 INSTALL_1PASSWORD_APP="${INSTALL_1PASSWORD_APP:-auto}"  # 1Password desktop app, same repo — auto: on native machines
-                                                  # that boot to a desktop (graphical.target), so not on a headless
+                                                  # with a desktop (a display manager), so not on a headless
                                                   # server or VM; on WSL the Windows app is the one to use
 INSTALL_QEMU_GUEST_AGENT="${INSTALL_QEMU_GUEST_AGENT:-auto}"  # qemu-guest-agent, for a KVM/Proxmox VM — auto: only
                                                   # when the hypervisor offers the agent's channel
@@ -161,7 +161,7 @@ INSTALL_T3_CODE="${INSTALL_T3_CODE:-auto}"           # `t3`     — T3 Code CLI/
 INSTALL_T3_SERVICE="${INSTALL_T3_SERVICE:-auto}"     # T3 Code's server as a systemd user service (t3code.service)
                                                      # with lingering on, so it runs at boot and after logout —
                                                      # auto: with the CLI on a headless machine (systemd, not
-                                                     # graphical.target). Remote access stays yours: `t3 up --lan`
+                                                     # display manager). Remote access stays yours: `t3 up --lan`
 CONFIGURE_WSL_CONF="${CONFIGURE_WSL_CONF:-auto}"   # merge /etc/wsl.conf — auto: on WSL only
 WSL_ENABLE_SYSTEMD="${WSL_ENABLE_SYSTEMD:-true}"   # requires Windows 11 22H2+ / WSL 2.0
 SET_ZSH_DEFAULT="${SET_ZSH_DEFAULT:-true}"
@@ -294,9 +294,9 @@ detect_devbox_env() {
   resolve_auto USE_WINDOWS_GCM
   resolve_auto_native INSTALL_1PASSWORD_CLI
   resolve_auto_native INSTALL_T3_CODE
-  # A GUI app is only worth installing where the machine boots to a desktop.
+  # A GUI app is only worth installing where the machine has a desktop.
   if [[ "$INSTALL_1PASSWORD_APP" == "auto" ]]; then
-    if ! on_wsl && [[ "$(systemctl get-default 2>/dev/null || true)" == "graphical.target" ]]; then
+    if ! on_wsl && has_desktop; then
       INSTALL_1PASSWORD_APP=true
     else
       INSTALL_1PASSWORD_APP=false
@@ -305,7 +305,7 @@ detect_devbox_env() {
   # Serving is why a headless machine has T3; on a desktop you start `t3` yourself.
   if [[ "$INSTALL_T3_SERVICE" == "auto" ]]; then
     if [[ "$INSTALL_T3_CODE" == "true" ]] && ! on_wsl && [[ -d /run/systemd/system ]] \
-        && [[ "$(systemctl get-default 2>/dev/null || true)" != "graphical.target" ]]; then
+        && ! has_desktop; then
       INSTALL_T3_SERVICE=true
     else
       INSTALL_T3_SERVICE=false
@@ -326,6 +326,11 @@ detect_devbox_env() {
 QEMU_GA_PORT=/dev/virtio-ports/org.qemu.guest_agent.0
 
 on_wsl() { [[ "$DEVBOX_ENV" == "wsl" ]]; }
+
+# A desktop means a display manager (gdm3, sddm, lightdm): enabling one links this
+# alias. Not `systemctl get-default`: Ubuntu Server and WSL report graphical.target
+# with no desktop at all.
+has_desktop() { [[ -L /etc/systemd/system/display-manager.service ]]; }
 
 # `auto` → true on WSL, false on native; an explicit true/false is left alone.
 resolve_auto() {
