@@ -1144,13 +1144,26 @@ TOML
 # ~/.config/devbox/zshrc with an empty ZSH_THEME, since starship renders the prompt.
 ensure_omz() {
   is_pkg_installed zsh || { echo "✓ zsh not installed, skipping oh-my-zsh"; return; }
-  if [[ -d "$HOME/.oh-my-zsh" ]]; then
+  # Installed means oh-my-zsh.sh is there, not just the directory: the plugin clones
+  # below create ~/.oh-my-zsh/custom on their own, so after a failed install the
+  # directory alone would pass for one on every later run.
+  if [[ -f "$HOME/.oh-my-zsh/oh-my-zsh.sh" ]]; then
     echo "✓ oh-my-zsh already installed"
   else
+    if [[ -d "$HOME/.oh-my-zsh" ]]; then
+      # The installer refuses an existing directory; keep it, it may hold your own files.
+      local aside
+      aside="$HOME/.oh-my-zsh.incomplete-$(date +%Y%m%d%H%M%S)"
+      echo "⚠ ~/.oh-my-zsh has no oh-my-zsh.sh (an interrupted install?) — moving it to $aside"
+      mv "$HOME/.oh-my-zsh" "$aside"
+    fi
     echo "→ Installing oh-my-zsh"
+    # Fetched first: inside `sh -c "$(curl …)"` a failed download runs an empty script
+    # and succeeds, and set -e never sees it.
+    local installer
+    installer="$(curl -fsSL https://raw.githubusercontent.com/ohmyzsh/ohmyzsh/master/tools/install.sh)"
     # KEEP_ZSHRC stops the installer replacing an existing .zshrc with its template
-    RUNZSH=no CHSH=no KEEP_ZSHRC=yes \
-      sh -c "$(curl -fsSL https://raw.githubusercontent.com/ohmyzsh/ohmyzsh/master/tools/install.sh)"
+    RUNZSH=no CHSH=no KEEP_ZSHRC=yes sh -c "$installer"
   fi
 
   # Clone the zsh-users plugins omz loads from custom/plugins
