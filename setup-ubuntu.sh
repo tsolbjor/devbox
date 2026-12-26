@@ -70,6 +70,11 @@ INSTALL_1PASSWORD_CLI="${INSTALL_1PASSWORD_CLI:-auto}"  # `op`, from 1Password's
                                                   # unlocks through the Windows app; a Linux `op` cannot reach it
 INSTALL_1PASSWORD_APP="${INSTALL_1PASSWORD_APP:-auto}"  # 1Password desktop app, same repo — auto: on native only;
                                                   # on WSL the Windows app is the one to use (setup-windows.ps1)
+INSTALL_QEMU_GUEST_AGENT="${INSTALL_QEMU_GUEST_AGENT:-auto}"  # qemu-guest-agent, for a KVM/Proxmox VM — auto: only
+                                                  # when the hypervisor offers the agent's channel
+                                                  # (/dev/virtio-ports/org.qemu.guest_agent.0; in Proxmox:
+                                                  # Options → QEMU Guest Agent), so clean shutdown, fs-freeze
+                                                  # for backups and the guest's IPs in the UI work
 OP_USE_WINDOWS_EXE="${OP_USE_WINDOWS_EXE:-true}"   # on WSL, `op` → the Windows op.exe when it is on PATH, so it
                                                   # unlocks through the Windows 1Password app (Windows Hello)
 BROWSER_USE_WINDOWS_EDGE="${BROWSER_USE_WINDOWS_EDGE:-true}"  # on WSL, $BROWSER → Edge on Windows, so az login /
@@ -272,7 +277,15 @@ detect_devbox_env() {
   resolve_auto_native INSTALL_1PASSWORD_CLI
   resolve_auto_native INSTALL_1PASSWORD_APP
   resolve_auto_native INSTALL_T3_CODE
+  if [[ "$INSTALL_QEMU_GUEST_AGENT" == "auto" ]]; then
+    if [[ -e "$QEMU_GA_PORT" ]]; then INSTALL_QEMU_GUEST_AGENT=true; else INSTALL_QEMU_GUEST_AGENT=false; fi
+  fi
 }
+
+# The virtio-serial port a KVM host (Proxmox, libvirt) adds when its guest agent option
+# is on. Its presence is the signal, not the hypervisor: without the port the agent has
+# nothing to talk to. Never inside a container or WSL, whose /dev does not carry it.
+QEMU_GA_PORT=/dev/virtio-ports/org.qemu.guest_agent.0
 
 on_wsl() { [[ "$DEVBOX_ENV" == "wsl" ]]; }
 
@@ -701,6 +714,21 @@ ensure_1password_cli() {
 ensure_1password_app() {
   is_pkg_installed 1password || ensure_1password_apt_repo
   ensure_pkg 1password
+}
+
+# The agent's unit is static and started by udev when the port appears, which on a
+# running VM happened before the package was there: start it once by hand (it comes
+# up on its own from the next boot).
+ensure_qemu_guest_agent() {
+  ensure_pkg qemu-guest-agent
+  if [[ ! -e "$QEMU_GA_PORT" ]]; then
+    echo "⚠ qemu-guest-agent installed, but $QEMU_GA_PORT is missing — turn the guest agent on for this VM on the host (Proxmox: Options → QEMU Guest Agent) and restart it from the host"
+  elif systemctl is-active --quiet qemu-guest-agent; then
+    echo "✓ qemu-guest-agent running"
+  else
+    echo "→ Starting qemu-guest-agent"
+    sudo systemctl start qemu-guest-agent
+  fi
 }
 
 # Node comes from mise, not apt (ADR 0005; fnm before it). Client repos pin their
@@ -1995,6 +2023,7 @@ TOTAL_STEPS=7  # apt update, base packages, zsh, fd shim, code dir, shell config
 [[ "$INSTALL_MISE"       == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
 [[ "$INSTALL_1PASSWORD_CLI" == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
 [[ "$INSTALL_1PASSWORD_APP" == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
+[[ "$INSTALL_QEMU_GUEST_AGENT" == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
 [[ "$INSTALL_STARSHIP"   == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
 [[ "$INSTALL_BAT"         == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
 [[ "$INSTALL_DELTA"       == "true" ]] && TOTAL_STEPS=$(( TOTAL_STEPS + 1 ))
@@ -2019,6 +2048,11 @@ log "Installing base packages"
 for p in "${APT_PACKAGES[@]}"; do
   ensure_pkg "$p"
 done
+
+if [[ "$INSTALL_QEMU_GUEST_AGENT" == "true" ]]; then
+  log "Installing QEMU guest agent"
+  ensure_qemu_guest_agent
+fi
 
 if [[ "$CONFIGURE_WSL_CONF" == "true" ]]; then
   log "Configuring /etc/wsl.conf"

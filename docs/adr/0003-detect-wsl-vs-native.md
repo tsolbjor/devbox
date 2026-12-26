@@ -20,6 +20,10 @@ container on a WSL host too, so it misdetects containers as WSL.
 - Settings default to `auto` and follow it: `resolve_auto` for WSL-only steps
   (`CONFIGURE_WSL_CONF`, `USE_WINDOWS_GCM`), `resolve_auto_native` for native-only ones
   (the 1Password app, the T3 Code CLI). New WSL-only steps are guarded with `on_wsl`.
+- `INSTALL_QEMU_GUEST_AGENT=auto` follows the hypervisor's agent port
+  (`/dev/virtio-ports/org.qemu.guest_agent.0`), not the virtualisation type: a KVM or
+  Proxmox VM without the agent option has nothing for the agent to talk to, and the
+  port never reaches a container or WSL.
 - `setup-ubuntu.sh --detect-env` prints the result, so the audit uses the same logic.
 - The generated shell config stays environment-free: WSL-only lines check
   `WSL_DISTRO_NAME` when the shell starts ([ADR 0004](0004-generated-shell-config.md)).
